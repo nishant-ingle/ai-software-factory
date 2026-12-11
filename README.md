@@ -14,6 +14,7 @@ User describes an app
   → Temporal workflow runs planner → tester writes tests → backend-dev → frontend-dev → tester runs checks
   → User sees status, results, and generated project files
 ```
+![agent-workflow](./docs/agent-workflow.svg)
 
 The requirement conversation is bidirectional: the agent asks focused questions, shows what it understood, handles corrections, and updates the draft. Confirmation is a hard gate, not an inferred intent. Edits after confirmation create a new draft/version; they do not silently change a running generation.
 
