@@ -10,11 +10,31 @@ This repository contains the AI Software Factory: a Spring Boot and React applic
 - Never start code-generation work from an unconfirmed draft.
 - Keep agent roles narrow and their inputs/outputs explicit.
 - Keep generated project files isolated per run.
+- Enforce a default maximum of two concurrent generation activities across runs; keep each individual run's stages sequential.
 - Prefer the smallest implementation that supports the documented MVP flow.
 - Record meaningful requirement or architecture changes in versioned artifacts; do not silently rewrite confirmed input.
 
+## Agent instruction files
+
+- This root `AGENTS.md` is the shared instruction file for work in this repository. A separate `AGENTS.md` for every agent is not required.
+- Role-specific guidance may live in `agents/<role>/AGENTS.md` when a role needs distinct responsibilities, boundaries, or completion criteria. These files are agent profiles, not a requirement imposed by the file name.
+- The factory runtime must explicitly load the selected role profile and combine it with these shared instructions. Do not rely on an LLM runtime discovering nested files automatically.
+- Keep common conventions here; avoid copying them into each role profile. Keep role-specific behavior in that role's profile.
+- The requirement-gatherer is special: it can receive an unconfirmed user brief and gather requirements. All planning and implementation agents must receive only an explicitly confirmed requirements snapshot.
+
 ## MVP sequence
 
-Requirement gathering and confirmation → planning → backend → frontend → tests → present results.
+Requirement gathering and confirmation → planning/API contract → tester writes tests → backend-dev → frontend-dev → tester runs checks → bounded repair loop → present results.
 
 The requirement-gatherer owns the conversation and draft requirements. The planner and implementation agents only receive a confirmed requirements version.
+
+Follow test-first sequencing: the tester derives tests from the approved plan and API contract before implementation agents start. Backend-dev and frontend-dev implement against those tests. The tester then runs the checks and reports evidence; only the tester/quality workflow decides acceptance.
+
+The concurrency limit is worker capacity, not a cap on submissions or workflow records. Additional confirmed runs may queue and must not share run workspaces.
+
+## Backlog location and use
+
+- The authoritative epic and story backlog is under `docs/epics/`.
+- Before implementing a story, read `docs/epics/README.md` and the relevant `docs/epics/<epic-id>-*/stories.md` file. Follow its prerequisites, scope, acceptance criteria, implementation steps, tests, and UI/UX notes.
+- Treat these paths as explicit repository guidance. Do not rely on an LLM inferring the backlog location from a README link.
+- If implementation reveals a mismatch, update the story spec alongside the code change so the documented contract stays current.

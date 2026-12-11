@@ -11,7 +11,7 @@ User describes an app
   → Requirement-gatherer chats, clarifies, and maintains a draft
   → User reviews the consolidated requirements
   → User explicitly confirms and submits
-  → Temporal workflow runs planner → backend → frontend → tester
+  → Temporal workflow runs planner → tester writes tests → backend-dev → frontend-dev → tester runs checks
   → User sees status, results, and generated project files
 ```
 
@@ -23,16 +23,17 @@ The requirement conversation is bidirectional: the agent asks focused questions,
 - React UI
 - Spring AI for model calls and agent tools
 - Temporal for the generation workflow
+- Default capacity of two concurrent generation activities across runs; additional runs wait in Temporal's task queue
 - PostgreSQL for users' briefs, requirement versions, and run metadata
 - A local per-run workspace for generated files
 - Docker to run generated-app checks
 - Ollama/Llama 3.2 3B for lightweight tasks; OpenAI model for tasks that need stronger reasoning
 
-Keep the first generated app type constrained to a CRUD application. Run agents sequentially at first: planner, backend, frontend, tester.
+Keep the first generated app type constrained to a CRUD application. Within each run, execute planner → test authoring → backend-dev → frontend-dev → quality checks sequentially. Tests are written from the plan and shared API contract before implementation; E4 runs them after implementation and drives the bounded repair loop. Across runs, allow at most two generation activities to execute concurrently by default; additional submitted runs wait in the queue.
 
 ## Backlog
 
-Epics are in [`epics/`](epics/README.md). Start with E1, since its explicit confirmation gate defines the input contract for the rest of the factory.
+Epics and implementation-ready stories are in [`docs/epics/`](docs/epics/README.md). Start with E1, since its explicit confirmation gate defines the input contract for the rest of the factory. Repository instructions point agents to this backlog; agents should read the relevant epic story file before implementing work.
 
 ## Agent profiles
 

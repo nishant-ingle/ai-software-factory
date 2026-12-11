@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Generate the software factory agent workflow diagram as an SVG."""
+
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "docs" / "agent-workflow.svg"
+
+WIDTH, HEIGHT = 1240, 1160
+
+
+def esc(value: str) -> str:
+    return (value.replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;"))
+
+
+def text(x: int, y: int, lines: list[str], *, size: int = 17,
+         weight: str = "400", color: str = "#172033", anchor: str = "middle") -> str:
+    spans = []
+    for index, line in enumerate(lines):
+        dy = 0 if index == 0 else size + 5
+        spans.append(f'<tspan x="{x}" dy="{dy}">{esc(line)}</tspan>')
+    return (f'<text x="{x}" y="{y}" text-anchor="{anchor}" '
+            f'font-family="Inter,Arial,sans-serif" font-size="{size}" '
+            f'font-weight="{weight}" fill="{color}">{"".join(spans)}</text>')
+
+
+def box(x: int, y: int, w: int, h: int, title: str, subtitle: str,
+        fill: str = "#ffffff", stroke: str = "#526581") -> str:
+    return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="14" '
+            f'fill="{fill}" stroke="{stroke}" stroke-width="2"/>'
+            + text(x + w // 2, y + 34, [title], size=18, weight="700")
+            + text(x + w // 2, y + 60, [subtitle], size=14, color="#526078"))
+
+
+def arrow(x1: int, y1: int, x2: int, y2: int, *, color: str = "#526581",
+          label: str | None = None, label_x: int | None = None,
+          label_y: int | None = None) -> str:
+    result = (f'<path d="M {x1} {y1} L {x2} {y2}" fill="none" '
+              f'stroke="{color}" stroke-width="2.5" marker-end="url(#arrow)"/>')
+    if label:
+        result += text(label_x or (x1 + x2) // 2, label_y or (y1 + y2) // 2,
+                       [label], size=13, weight="600", color=color)
+    return result
+
+
+svg = [
+    f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}">',
+    '<defs><marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#526581"/></marker></defs>',
+    '<rect width="100%" height="100%" fill="#f5f7fb"/>',
+    text(WIDTH // 2, 48, ["AI Software Factory — Agent Workflow"], size=26, weight="700"),
+    text(WIDTH // 2, 78, ["Per run: sequential stages · Across runs: max 2 generation activities by default · Quality failures return to the owning developer agent."], size=15, color="#526078"),
+    # Requirement gathering and confirmation gate.
+    box(390, 105, 460, 78, "User describes an app", "Initial brief"),
+    box(390, 220, 460, 92, "Requirement-gatherer", "Chat · clarify · maintain requirements draft", "#e8f1ff", "#3973c6"),
+    box(390, 350, 460, 92, "Review requirements", "Edit summary · resolve questions · inspect assumptions", "#fff8e6", "#bd8b16"),
+    '<polygon points="620,480 765,540 620,600 475,540" fill="#fff1dc" stroke="#bd8b16" stroke-width="2"/>',
+    text(620, 535, ["User explicitly", "confirms?"], size=17, weight="700"),
+    arrow(620, 183, 620, 220),
+    arrow(620, 312, 620, 350),
+    arrow(620, 442, 620, 480),
+    # Clarification path.
+    '<path d="M 475 540 L 300 540 L 300 266 L 390 266" fill="none" stroke="#bd8b16" stroke-width="2.5" marker-end="url(#arrow)"/>',
+    text(290, 520, ["No: continue chat / edit"], size=13, weight="600", color="#8b6814", anchor="end"),
+    # Build workflow.
+    box(390, 650, 460, 76, "Planner", "Confirmed snapshot → implementation plan + API contract", "#eef8f1", "#43885b"),
+    box(390, 755, 460, 76, "tester · test-first", "Write tests from plan, API contract, acceptance criteria", "#f2edff", "#7554ad"),
+    box(150, 875, 390, 84, "backend-dev", "Spring Boot API · schema · migrations", "#eaf6ef", "#43885b"),
+    box(700, 875, 390, 84, "frontend-dev", "React screens · forms · API integration", "#eaf6ef", "#43885b"),
+    box(420, 1000, 400, 62, "tester · execute checks", "Build · tests · API integration · acceptance", "#f2edff", "#7554ad"),
+    arrow(620, 600, 620, 650, color="#43885b", label="Yes", label_x=650, label_y=628),
+    arrow(620, 726, 620, 755),
+    arrow(620, 831, 345, 875),
+    arrow(620, 831, 895, 875),
+    arrow(345, 959, 520, 1000),
+    arrow(895, 959, 720, 1000),
+    # Feedback path from checks back to both developers (bounded retries).
+    '<path d="M 420 1031 L 80 1031 L 80 917 L 150 917" fill="none" stroke="#c45b42" stroke-width="2.5" marker-end="url(#arrow)"/>',
+    '<path d="M 820 1031 L 1160 1031 L 1160 917 L 1090 917" fill="none" stroke="#c45b42" stroke-width="2.5" marker-end="url(#arrow)"/>',
+    text(80, 1005, ["Fail: targeted repair"], size=13, weight="600", color="#a34430", anchor="start"),
+    text(1160, 1005, ["Fail: targeted repair"], size=13, weight="600", color="#a34430", anchor="end"),
+    text(620, 1115, ["Pass → package project and show results  ·  Repair limit reached → report failure"], size=14, weight="600", color="#526078"),
+    '</svg>',
+]
+
+OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+OUTPUT.write_text("\n".join(svg) + "\n", encoding="utf-8")
+print(f"Wrote {OUTPUT}")
