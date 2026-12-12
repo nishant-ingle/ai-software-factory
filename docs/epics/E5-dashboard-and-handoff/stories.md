@@ -36,7 +36,7 @@ After all E5 stories are implemented and their acceptance criteria pass, create 
 
 **Story:** As a user, I can track the run stages and see test outcomes.
 
-**Prerequisites:** E2-S3, E4-S5. **Features:** Run detail page; stage status; refresh/poll; failure and quality report display. **Steps:** Connect run API → render stage timeline → refresh while active → render final report/error detail.
+**Prerequisites:** E2A-S3, E4-S5. **Features:** Run detail page; stage status; refresh/poll; failure and quality report display. **Steps:** Connect run API → render stage timeline → refresh while active → render final report/error detail.
 
 **Acceptance criteria:** UI updates current stage; terminal status is clear; quality report distinguishes pass/fail/not-run; failure identifies stage and useful detail.
 

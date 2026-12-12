@@ -64,8 +64,8 @@ svg = [
     '<path d="M 475 540 L 300 540 L 300 266 L 390 266" fill="none" stroke="#bd8b16" stroke-width="2.5" marker-end="url(#arrow)"/>',
     text(290, 520, ["No: continue chat / edit"], size=13, weight="600", color="#8b6814", anchor="end"),
     # Build workflow.
-    box(390, 650, 460, 76, "E2A · Planner", "Confirmed snapshot → implementation plan + API contract", "#eef8f1", "#43885b"),
-    box(390, 755, 460, 76, "E2B · tester · test-first", "Write tests from plan, API contract, acceptance criteria", "#f2edff", "#7554ad"),
+    box(390, 650, 460, 76, "E2B · Planner", "Confirmed snapshot → implementation plan + API contract", "#eef8f1", "#43885b"),
+    box(390, 755, 460, 76, "E3A · tester · test-first", "Write tests from plan, API contract, acceptance criteria", "#f2edff", "#7554ad"),
     box(150, 875, 390, 84, "backend-dev", "Spring Boot API · schema · migrations", "#eaf6ef", "#43885b"),
     box(700, 875, 390, 84, "frontend-dev", "React screens · forms · API integration", "#eaf6ef", "#43885b"),
     box(420, 1000, 400, 62, "tester · execute checks", "Build · tests · API integration · acceptance", "#f2edff", "#7554ad"),

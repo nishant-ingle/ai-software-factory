@@ -2,7 +2,7 @@
 
 ## Epic outcome
 
-Generate a runnable CRUD application from the confirmed spec using the approved E2A plan and E2B test suite/API contract.
+Generate a runnable CRUD application from the confirmed spec using the approved E2B plan and E3A test suite/API contract.
 
 ## Epic completion acceptance criterion
 
@@ -12,7 +12,7 @@ After all E3 stories are implemented and their acceptance criteria pass, create 
 
 **Story:** As the factory, each run gets a clean workspace based on the supported CRUD template.
 
-**Prerequisites:** E2-S1. **Features:** Run-specific directory; template copy; workspace metadata; safe cleanup policy. **Steps:** Define workspace root and naming → materialize template → write run metadata → make workspace path available to activities.
+**Prerequisites:** E2A-S1. **Features:** Run-specific directory; template copy; workspace metadata; safe cleanup policy. **Steps:** Define workspace root and naming → materialize template → write run metadata → make workspace path available to activities.
 
 **Acceptance criteria:** Runs cannot write into each other's workspaces; path is derived safely from run ID; template baseline is reproducible; failed setup is reported; workspace contains no secrets.
 
@@ -24,7 +24,7 @@ After all E3 stories are implemented and their acceptance criteria pass, create 
 
 **Story:** As a user, I get a Spring Boot backend matching the approved plan.
 
-**Prerequisites:** E2A-S1, E2B-S1, and E3-S2. **Features:** Backend agent profile; entity/repository/service/controller code; validation; migrations; API contract artifact. **Steps:** Consume approved plan, shared OpenAPI contract, and prewritten backend tests → invoke backend agent in assigned paths → validate changed paths → save result.
+**Prerequisites:** E2B-S1, E3A-S1, and E3-S2. **Features:** Backend agent profile; entity/repository/service/controller code; validation; migrations; API contract artifact. **Steps:** Consume approved plan, shared OpenAPI contract, and prewritten backend tests → invoke backend agent in assigned paths → validate changed paths → save result.
 
 **Acceptance criteria:** Backend supports planned CRUD operations; generated endpoints match the shared contract; inputs are validated; no embedded secrets; agent reports changed files and build status.
 
@@ -38,7 +38,7 @@ After all E3 stories are implemented and their acceptance criteria pass, create 
 
 **Story:** As a user, I get React screens for the planned CRUD workflows.
 
-**Prerequisites:** E2A-S1, E2B-S1, E3-S2, and E3-S3. **Features:** Frontend agent; list/create/edit/delete flows; API client based on contract; loading/error/empty states. **Steps:** Consume approved plan, shared OpenAPI contract, and prewritten frontend tests → invoke frontend agent in assigned paths → validate changed paths → save result.
+**Prerequisites:** E2B-S1, E3A-S1, E3-S2, and E3-S3. **Features:** Frontend agent; list/create/edit/delete flows; API client based on contract; loading/error/empty states. **Steps:** Consume approved plan, shared OpenAPI contract, and prewritten frontend tests → invoke frontend agent in assigned paths → validate changed paths → save result.
 
 **Acceptance criteria:** Screens cover planned CRUD operations; frontend uses shared API contract; loading, empty, validation, and error states exist; agent reports changed files and build status.
 

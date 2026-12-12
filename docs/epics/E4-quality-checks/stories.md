@@ -2,7 +2,7 @@
 
 ## Epic outcome
 
-E2A defines the approved plan and API contract; E2B authors the test suite before E3 implementation. E4 runs those checks after implementation, records evidence, and coordinates a bounded repair loop. The tester owns test definitions and acceptance decisions; E3 agents own application code changes.
+E2B defines the approved plan and API contract; E3A authors the test suite before E3 implementation. E4 runs those checks after implementation, records evidence, and coordinates a bounded repair loop. The tester owns test definitions and acceptance decisions; E3 agents own application code changes.
 
 ## Epic completion acceptance criterion
 

@@ -1,6 +1,6 @@
 # E1 journey — From idea to confirmed requirements
 
-This walkthrough follows one person from the first rough app idea to a requirements version the factory can safely hand to E2. E1 leaves the person in control: the gatherer can ask and organize, but only an explicit confirmation saves a snapshot for generation.
+This walkthrough follows one person from the first rough app idea to a requirements version the factory can safely hand to E2A orchestration. E1 leaves the person in control: the gatherer can ask and organize, but only an explicit confirmation saves a snapshot for generation.
 
 ## The first sentence becomes a saved conversation
 
@@ -32,7 +32,7 @@ The save button stays disabled until the form has unsaved changes. Open question
 
 Relevant implementation: draft update route in [RequirementsController.java](../../../backend/src/main/java/dev/softwarefactory/requirements/RequirementsController.java); editor and save flow in [App.jsx](../../../frontend/src/App.jsx).
 
-## Explicit confirmation creates the E2 handoff
+## Explicit confirmation creates the E2A handoff
 
 When the user is satisfied, they review the consolidated draft and deliberately choose **Confirm requirements and start generation**. Chat text alone never confirms anything. The button is disabled while a save is pending, when the purpose is blank, when there are unresolved questions, or while local edits have not been saved.
 
@@ -40,7 +40,7 @@ The UI posts the displayed draft version to `POST /api/requirements/{id}/confirm
 
 After success, the UI reloads the session, shows its confirmed state, and locks the fields and chat. Repeating confirmation with the same version returns the existing snapshot and submission. A stale version is rejected. If the user later needs changes, **Create a revision** creates a separate draft session seeded from the confirmed requirements; edits to that draft cannot change the prior snapshot.
 
-E1 stops at the durable handoff: the current implementation saves the snapshot and submission record, and E2 is responsible for consuming that record to start the Temporal workflow. The UI states that the generation workflow will be connected in E2; it does not display a run ID or claim a workflow has already started.
+E1 stops at the durable handoff: the current implementation saves the snapshot and submission record, and E2A is responsible for consuming that record to start the Temporal workflow. The UI states that the generation workflow will be connected in E2A; it does not display a run ID or claim a workflow has already started.
 
 Relevant implementation: confirmation, snapshot, submission, and revision routes in [RequirementsController.java](../../../backend/src/main/java/dev/softwarefactory/requirements/RequirementsController.java); tables in [schema.sql](../../../backend/src/main/resources/schema.sql); confirmation and revision UI in [App.jsx](../../../frontend/src/App.jsx).
 

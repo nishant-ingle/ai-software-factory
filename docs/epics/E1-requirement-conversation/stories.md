@@ -62,4 +62,4 @@ After all E1 stories are implemented and their acceptance criteria pass, create 
 
 **UI/UX:** Confirmation action is distinct and names the consequence (“Confirm requirements and start generation”); show a final review/confirmation step; disable while submitting; provide clear success/error feedback and run navigation.
 
-**Implementation note:** E1 writes the immutable snapshot and a unique confirmed-submission record atomically. E2 consumes that record to start the Temporal workflow; repeat confirmation returns the existing submission.
+**Implementation note:** E1 writes the immutable snapshot and a unique confirmed-submission record atomically. E2A consumes that record to start the Temporal workflow; repeat confirmation returns the existing submission.
