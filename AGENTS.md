@@ -28,7 +28,7 @@ Requirement gathering and confirmation → planning/API contract → tester writ
 
 The requirement-gatherer owns the conversation and draft requirements. The planner and implementation agents only receive a confirmed requirements version.
 
-Follow test-first sequencing: the tester derives tests from the approved plan and API contract before implementation agents start. Backend-dev and frontend-dev implement against those tests. The tester then runs the checks and reports evidence; only the tester/quality workflow decides acceptance.
+Follow test-first sequencing: the tester derives tests from the validated plan and API contract before implementation agents start. Backend-dev and frontend-dev implement against those tests. The tester then runs the checks and reports evidence; only the tester/quality workflow decides acceptance.
 
 The concurrency limit is worker capacity, not a cap on submissions or workflow records. Additional confirmed runs may queue and must not share run workspaces.
 

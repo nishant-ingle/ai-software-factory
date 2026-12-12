@@ -10,7 +10,7 @@ The user finishes the requirements conversation, reviews the consolidated draft,
 
 The Temporal client starts `GenerationWorkflow` with only the run ID, session ID, version, activity retry limit, and repair limit. The workflow runs on the `software-factory` task queue. One Spring Boot process hosts the worker, with a default of two concurrent activity slots across runs. If both slots are busy, additional activity tasks wait in Temporal while their persisted run state remains queued until `startRun` gets a slot. Stages inside each run stay sequential.
 
-The workflow records stage transitions through Temporal activities and the H2 projection. It dispatches E2B planning, E3B test authoring, E3A backend implementation, E3A frontend implementation, and E4 quality checks in that order. A failed quality check names its owner: the workflow sends the check result and failed criterion to the owning E3A developer stage, then runs E4 quality checks again. Activity retries and this larger repair loop have separate limits. Every stage invocation receives the path for its own run workspace, derived as `<FACTORY_WORKSPACE_ROOT>/<run-id>`; the default root is `./output-projects`.
+The workflow records stage transitions through Temporal activities and the H2 projection. It dispatches E2B planning, E3A test authoring, E3B backend implementation, E3B frontend implementation, and E4 quality checks in that order. A failed quality check names its owner: the workflow sends the check result and failed criterion to the owning E3B developer stage, then runs E4 quality checks again. Activity retries and this larger repair loop have separate limits. Every stage invocation receives the path for its own run workspace, derived as `<FACTORY_WORKSPACE_ROOT>/<run-id>`; the default root is `./output-projects`.
 
 The user can read `GET /api/runs/{runId}` at any time. It returns the run state and ordered stage attempts, including timestamps and concise, redacted failure summaries. If Temporal is unavailable during launch, E2A keeps the row queued with a safe message. Startup recovery scans confirmed submissions without a run and queued runs, then retries launch with the same workflow ID. Repeated confirmation and repeated API submission therefore converge on the same persisted run.
 
@@ -47,7 +47,7 @@ Key files: [TemporalConfiguration.java](../../../backend/src/main/java/dev/softw
 - The run is a projection for API/UI reads; Temporal history is the workflow's durable execution record. The workflow input carries stable IDs and small control settings, not the full requirements document.
 - The after-commit event is the automatic handoff. The browser's explicit `POST /api/runs` is an idempotent read-after-submit path, so the UI gets the run object even if the event listener created it first.
 - A single worker handles both workflow and activity task polling. Workflow threads waiting on activities do not use activity slots; the configured limit applies to active activities across all runs.
-- Workspace naming is deterministic from the UUID and the configured root. E3A-S2 will materialize the CRUD template in this run-scoped directory; E2A only establishes and passes the boundary.
+- Workspace naming is deterministic from the UUID and the configured root. E3B-S2 will materialize the CRUD template in this run-scoped directory; E2A only establishes and passes the boundary.
 - Workflow history is replay-tested to catch nondeterministic workflow changes. No custom replay or sticky-execution configuration is needed in this MVP.
 
 ## Failure and recovery paths
@@ -56,7 +56,7 @@ Key files: [TemporalConfiguration.java](../../../backend/src/main/java/dev/softw
 - A Temporal launch exception leaves the run queued with a generic safe summary. `RunRecoveryListener` retries queued launches after startup; an already-started workflow ID is treated idempotently.
 - A transient stage activity is retried up to the configured activity attempt limit. Exhaustion marks the current stage and run failed. A quality failure with a valid owner gets a bounded repair and recheck; missing ownership or exhausted repairs is terminal.
 - A configured stage directory that is a symlink outside the workspace root is rejected. Stage-handler errors are redacted before they are exposed through run status.
-- E2B, E3B, E3A, and E4 have not registered their production handlers yet. With no handler for a stage, E2A fails explicitly with `StageNotConfigured`; it never marks an unimplemented generation stage as successful.
+- E3A, E3B, and E4 have not registered their production handlers yet. E2B is now registered as the planner stage. With no handler for a later stage, E2A fails explicitly with `StageNotConfigured`; it never marks an unimplemented generation stage as successful.
 
 ## Verification trail
 
@@ -66,4 +66,4 @@ Key files: [TemporalConfiguration.java](../../../backend/src/main/java/dev/softw
 
 ## Handoff and limits
 
-E2A is ready for E2B, E3B, E3A, and E4 to register their stage handlers against `GenerationStageHandler`. The workflow stages, Temporal task queue, retry policy, persisted status, run-scoped workspace path, and capacity limit are in place. The run contract is single-user and local, backed by H2 and one Spring Boot worker. The confirmation view only shows a run ID/status notice; a detailed run dashboard and artifact download remain E5 work. Generated app planning, tests, code, and quality checks remain the responsibility of their owning epics.
+E2A now dispatches to the E2B planning handler; E3A, E3B, and E4 can register their stages against `GenerationStageHandler`. The workflow stages, Temporal task queue, retry policy, persisted status, run-scoped workspace path, and capacity limit are in place. The run contract is single-user and local, backed by H2 and one Spring Boot worker. The confirmation view only shows a run ID/status notice; a detailed run dashboard and artifact download remain E5 work. Test authoring, code generation, and quality checks remain the responsibility of their owning epics.

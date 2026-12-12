@@ -22,13 +22,13 @@ After all E2A stories are implemented and their acceptance criteria pass, create
 
 ### E2A-S2 — Execute sequential agent stages with retries
 
-**Story:** As the factory, I can run E2B planning, E3B test authoring, E3A implementation, and E4 validation in order and recover from transient activity failures.
+**Story:** As the factory, I can run E2B planning, E3A test authoring, E3B implementation, and E4 validation in order and recover from transient activity failures.
 
-**Prerequisites:** E2A-S1 and the E2B, E3B, E3A, and E4 stage-handler contracts. **Features:** Sequential workflow stages; activity timeouts/retries; bounded attempts; terminal failure state. **Steps:** Define workflow interface → implement workflow and activity boundaries → configure retry/timeout policies → persist stage outcomes.
+**Prerequisites:** E2A-S1 and the E2B, E3A, E3B, and E4 stage-handler contracts. **Features:** Sequential workflow stages; activity timeouts/retries; bounded attempts; terminal failure state. **Steps:** Define workflow interface → implement workflow and activity boundaries → configure retry/timeout policies → persist stage outcomes.
 
-**Acceptance criteria:** Stages run E2B planner/API contract → E3B test authoring → E3A backend-dev → E3A frontend-dev → E4 checks; tests are authored before implementation and executed after implementation; activity side effects and model calls occur in activities; transient activity retries are bounded; failed quality checks route to the owning E3A agent and return to quality checks; the repair loop has a separate maximum-attempt limit and exits as passed or failed; workflow resumes according to Temporal history after worker restart.
+**Acceptance criteria:** Stages run E2B planner/API contract → E3A test authoring → E3B backend-dev → E3B frontend-dev → E4 checks; tests are authored before implementation and executed after implementation; activity side effects and model calls occur in activities; transient activity retries are bounded; failed quality checks route to the owning E3B agent and return to quality checks; the repair loop has a separate maximum-attempt limit and exits as passed or failed; workflow resumes according to Temporal history after worker restart.
 
-**Unit/integration tests:** Workflow ordering proves E2B → E3B → E3A → E4; retry then success; retry exhaustion; check → repair → recheck loop; loop limit exits failed; terminal failure state; deterministic history replay.
+**Unit/integration tests:** Workflow ordering proves E2B → E3A → E3B → E4; retry then success; retry exhaustion; check → repair → recheck loop; loop limit exits failed; terminal failure state; deterministic history replay.
 
 **UI/UX:** The confirmation screen shows the stable run ID and current status; E5 supplies the detailed progress dashboard from this API.
 

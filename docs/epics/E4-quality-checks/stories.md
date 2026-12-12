@@ -2,7 +2,7 @@
 
 ## Epic outcome
 
-E2B defines the approved plan and API contract; E3B authors the test suite before E3A implementation. E4 runs those checks after implementation, records evidence, and coordinates a bounded repair loop. The tester owns test definitions and acceptance decisions; E3A agents own application code changes.
+E2B defines the validated plan and API contract; E3A authors the test suite before E3B implementation. E4 runs those checks after implementation, records evidence, and coordinates a bounded repair loop. The tester owns test definitions and acceptance decisions; E3B agents own application code changes.
 
 ## Epic completion acceptance criterion
 
@@ -12,7 +12,7 @@ After all E4 stories are implemented and their acceptance criteria pass, create 
 
 **Story:** As a user, I can tell whether the generated project builds and its tests pass.
 
-**Prerequisites:** E3A-S3 and E3A-S4. **Features:** Execute known commands in the run workspace; capture exit code, duration, and logs. **Steps:** Define supported commands → implement check activity → enforce timeout → persist structured results.
+**Prerequisites:** E3B-S3 and E3B-S4. **Features:** Execute known commands in the run workspace; capture exit code, duration, and logs. **Steps:** Define supported commands → implement check activity → enforce timeout → persist structured results.
 
 **Acceptance criteria:** Backend and frontend checks run; results are attached to the run; timeout/nonzero exit is reported; status is pass/fail/not-run; logs identify the command and stage.
 
@@ -24,7 +24,7 @@ After all E4 stories are implemented and their acceptance criteria pass, create 
 
 **Story:** As a user, I can trust that the generated frontend can use the generated backend together, not just that each side builds independently.
 
-**Prerequisites:** E3A-S3 and E3A-S4. **Features:** Start the generated backend and frontend in a test environment; verify the shared API contract and at least one end-to-end CRUD journey. **Steps:** Define a minimal integration scenario → launch services with test configuration → wait for readiness → run API contract and browser/API smoke checks → capture results and logs.
+**Prerequisites:** E3B-S3 and E3B-S4. **Features:** Start the generated backend and frontend in a test environment; verify the shared API contract and at least one end-to-end CRUD journey. **Steps:** Define a minimal integration scenario → launch services with test configuration → wait for readiness → run API contract and browser/API smoke checks → capture results and logs.
 
 **Acceptance criteria:** Backend and frontend start together using documented configuration; frontend requests match the generated API contract; at least one representative create/read/update/delete workflow succeeds end to end; service startup or integration failures are reported distinctly from unit/build failures; test uses isolated test data and does not require external production services.
 
@@ -38,9 +38,9 @@ After all E4 stories are implemented and their acceptance criteria pass, create 
 
 **Prerequisites:** E4-S1 and E4-S2. **Features:** Failure summary; targeted repair activity; maximum repair count; rerun checks. **Steps:** Map failures to owning agent → build repair input → invoke repair activity → rerun checks → stop on pass or attempt limit.
 
-**Acceptance criteria:** Repair receives only relevant failed criteria and check output; findings are routed to E3A backend-dev or frontend-dev based on ownership; attempt count is bounded/configurable; every repair and recheck is recorded; checks rerun after each repair; loop exits successfully only when all required acceptance criteria pass; at the limit, run exits failed with remaining failures; no infinite retry.
+**Acceptance criteria:** Repair receives only relevant failed criteria and check output; findings are routed to E3B backend-dev or frontend-dev based on ownership; attempt count is bounded/configurable; every repair and recheck is recorded; checks rerun after each repair; loop exits successfully only when all required acceptance criteria pass; at the limit, run exits failed with remaining failures; no infinite retry.
 
-**Unit/integration tests:** Failure routing to each E3A agent; attempt limit; pass-after-repair; continued failure exits failed; checks always rerun after repair; repair activity error handling.
+**Unit/integration tests:** Failure routing to each E3B agent; attempt limit; pass-after-repair; continued failure exits failed; checks always rerun after repair; repair activity error handling.
 
 **UI/UX:** Show repair attempts in run history with outcome.
 

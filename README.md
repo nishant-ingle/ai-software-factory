@@ -11,7 +11,7 @@ User describes an app
   → Requirement-gatherer chats, clarifies, and maintains a draft
   → User reviews the consolidated requirements
   → User explicitly confirms and submits
-  → E2A orchestration runs E2B planning → E3B test authoring → E3A backend/frontend implementation → E4 checks
+  → E2A orchestration runs E2B planning → E3A test authoring → E3B backend/frontend implementation → E4 checks
   → User sees status, results, and generated project files
 ```
 ![agent-workflow](./docs/agent-workflow.svg)
@@ -30,7 +30,7 @@ The requirement conversation is bidirectional: the agent asks focused questions,
 - Docker to run generated-app checks
 - Ollama/Llama 3.2 3B for lightweight tasks; OpenAI model for tasks that need stronger reasoning
 
-Keep the first generated app type constrained to a CRUD application. E2A orchestrates each run; within it, execute E2B planning → E3B test authoring → E3A backend-dev → E3A frontend-dev → E4 quality checks sequentially. Tests are written from the plan and shared API contract before implementation; E4 runs them after implementation and drives the bounded repair loop. Across runs, allow at most two generation activities to execute concurrently by default; additional submitted runs wait in the queue.
+Keep the first generated app type constrained to a CRUD application. E2A orchestrates each run; within it, execute E2B planning → E3A test authoring → E3B backend-dev → E3B frontend-dev → E4 quality checks sequentially. Tests are written from the plan and shared API contract before implementation; E4 runs them after implementation and drives the bounded repair loop. Across runs, allow at most two generation activities to execute concurrently by default; additional submitted runs wait in the queue.
 
 ## Backlog
 
@@ -62,6 +62,6 @@ npm ci
 npm run dev
 ```
 
-Use a private local env file with `LLM_PROVIDER=openai`, `LLM_MODEL=o4-mini`, and your API key to route the requirement-gatherer through OpenAI. The API reads configuration from environment variables and does not commit credentials. Requirements and run state persist in the local H2 file database at `backend/data/` by default. Explicit confirmation creates an immutable snapshot and an after-commit listener starts its run; the UI also submits it to `POST /api/runs`, which safely returns the same run. Stage handlers resolve each run to its own directory below `output-projects/`; override the root with `FACTORY_WORKSPACE_ROOT`. Query a run with `GET /api/runs/{runId}`.
+Use a private local env file with `LLM_PROVIDER=openai`, `LLM_MODEL=o4-mini`, and your API key to route the requirement-gatherer through OpenAI. The planner uses those settings by default; set `FACTORY_PLANNER_PROVIDER` and `FACTORY_PLANNER_MODEL` to configure it separately. The API reads configuration from environment variables and does not commit credentials. Requirements and run state persist in the local H2 file database at `backend/data/` by default. Explicit confirmation creates an immutable snapshot and an after-commit listener starts its run; the UI also submits it to `POST /api/runs`, which safely returns the same run. Stage handlers resolve each run to its own directory below `output-projects/`; override the root with `FACTORY_WORKSPACE_ROOT`. Query a run with `GET /api/runs/{runId}`.
 
-E2A provides the durable workflow, activity retries, status persistence, and worker capacity. Planning, test authoring, backend/frontend generation, and quality checks are stage-handler plug-ins supplied by E2B, E3B, E3A, and E4. Until those handlers are registered, a run ends with an explicit `StageNotConfigured` failure instead of reporting a false success.
+E2A provides the durable workflow, activity retries, status persistence, and worker capacity. E2B planning is registered and writes a validated `.factory/plan.json` in the run workspace from the confirmed snapshot, shared `AGENTS.md`, and `agents/planner/AGENTS.md`. E3A test authoring, E3B backend/frontend generation, and E4 quality checks remain downstream stage-handler plug-ins; a run reports `StageNotConfigured` at the first missing stage instead of reporting a false success. Set `FACTORY_AGENTS_ROOT` or `FACTORY_SHARED_INSTRUCTIONS` if the app is launched from a directory where the defaults do not resolve.
