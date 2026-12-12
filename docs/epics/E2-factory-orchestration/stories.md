@@ -18,13 +18,13 @@ Each confirmed requirements snapshot is processed by a visible, durable Temporal
 
 ### E2-S2 — Execute sequential agent stages with retries
 
-**Story:** As the factory, I can run planning, test authoring, implementation, and validation in order and recover from transient activity failures.
+**Story:** As the factory, I can run E2A planning, E2B test authoring, implementation, and E4 validation in order and recover from transient activity failures.
 
 **Prerequisites:** E2-S1 and E3 agent activity contracts. **Features:** Sequential workflow stages; activity timeouts/retries; bounded attempts; terminal failure state. **Steps:** Define workflow interface → implement workflow and activity boundaries → configure retry/timeout policies → persist stage outcomes.
 
-**Acceptance criteria:** Stages run planner/API contract → tester authors tests (E4-S0) → backend-dev → frontend-dev → tester executes checks; tests are authored before implementation and executed after implementation; activity side effects and model calls occur in activities; transient activity retries are bounded; failed quality checks route to the owning E3 agent and return to quality checks; the repair loop has a separate maximum-attempt limit and exits as passed or failed; workflow resumes according to Temporal history after worker restart.
+**Acceptance criteria:** Stages run E2A planner/API contract → E2B test authoring → backend-dev → frontend-dev → E4 checks; tests are authored before implementation and executed after implementation; activity side effects and model calls occur in activities; transient activity retries are bounded; failed quality checks route to the owning E3 agent and return to quality checks; the repair loop has a separate maximum-attempt limit and exits as passed or failed; workflow resumes according to Temporal history after worker restart.
 
-**Unit/integration tests:** Workflow ordering including E4-S0 test-authoring before E3 implementation; retry then success; retry exhaustion; check → repair → recheck loop; loop limit exits failed; cancellation/failure behavior; deterministic workflow test.
+**Unit/integration tests:** Workflow ordering proves E2A → E2B → E3 → E4; retry then success; retry exhaustion; check → repair → recheck loop; loop limit exits failed; cancellation/failure behavior; deterministic workflow test.
 
 **UI/UX:** Expose stable stage names and statuses for progress rendering.
 

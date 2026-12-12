@@ -1,20 +1,8 @@
-# E3 — CRUD application planning and generation
+# E3 — CRUD application generation
 
 ## Epic outcome
 
-Generate a runnable CRUD application from the confirmed spec using one shared plan and API contract.
-
-### E3-S1 — Create a bounded implementation plan
-
-**Story:** As a user, I receive a plan that maps confirmed requirements to entities, API operations, pages, and acceptance criteria.
-
-**Prerequisites:** E2-S2. **Features:** Planner profile; structured plan output; unsupported requirement reporting. **Steps:** Define plan schema → load confirmed snapshot → invoke planner → validate output → save plan as run artifact.
-
-**Acceptance criteria:** Plan covers each requested entity/workflow; assumptions are not silently added; unsupported/blocking needs are reported; invalid output fails the stage with a useful reason; plan is available to later agents.
-
-**Unit/integration tests:** Schema validation; requirement-to-plan traceability; missing/unsupported capability response; planner activity with stub model.
-
-**UI/UX:** Plan can be surfaced as readable run artifact later; use plain labels and concise sections.
+Generate a runnable CRUD application from the confirmed spec using the approved E2A plan and E2B test suite/API contract.
 
 ### E3-S2 — Prepare isolated project workspace from template
 
@@ -32,7 +20,7 @@ Generate a runnable CRUD application from the confirmed spec using one shared pl
 
 **Story:** As a user, I get a Spring Boot backend matching the approved plan.
 
-**Prerequisites:** E3-S1, E3-S2, and E4-S0 test suite/API contract. **Features:** Backend agent profile; entity/repository/service/controller code; validation; migrations; API contract artifact. **Steps:** Consume approved plan, shared OpenAPI contract, and prewritten backend tests → invoke backend agent in assigned paths → validate changed paths → save result.
+**Prerequisites:** E2A-S1, E2B-S1, and E3-S2. **Features:** Backend agent profile; entity/repository/service/controller code; validation; migrations; API contract artifact. **Steps:** Consume approved plan, shared OpenAPI contract, and prewritten backend tests → invoke backend agent in assigned paths → validate changed paths → save result.
 
 **Acceptance criteria:** Backend supports planned CRUD operations; generated endpoints match the shared contract; inputs are validated; no embedded secrets; agent reports changed files and build status.
 
@@ -46,7 +34,7 @@ Generate a runnable CRUD application from the confirmed spec using one shared pl
 
 **Story:** As a user, I get React screens for the planned CRUD workflows.
 
-**Prerequisites:** E3-S1, E3-S2, E3-S3, and E4-S0 test suite/API contract. **Features:** Frontend agent; list/create/edit/delete flows; API client based on contract; loading/error/empty states. **Steps:** Consume approved plan, shared OpenAPI contract, and prewritten frontend tests → invoke frontend agent in assigned paths → validate changed paths → save result.
+**Prerequisites:** E2A-S1, E2B-S1, E3-S2, and E3-S3. **Features:** Frontend agent; list/create/edit/delete flows; API client based on contract; loading/error/empty states. **Steps:** Consume approved plan, shared OpenAPI contract, and prewritten frontend tests → invoke frontend agent in assigned paths → validate changed paths → save result.
 
 **Acceptance criteria:** Screens cover planned CRUD operations; frontend uses shared API contract; loading, empty, validation, and error states exist; agent reports changed files and build status.
 

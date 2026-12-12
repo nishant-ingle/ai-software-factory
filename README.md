@@ -11,7 +11,7 @@ User describes an app
   → Requirement-gatherer chats, clarifies, and maintains a draft
   → User reviews the consolidated requirements
   → User explicitly confirms and submits
-  → Temporal workflow runs planner → tester writes tests → backend-dev → frontend-dev → tester runs checks
+  → Temporal workflow runs E2A planning → E2B test authoring → E3 backend/frontend implementation → E4 checks
   → User sees status, results, and generated project files
 ```
 ![agent-workflow](./docs/agent-workflow.svg)
@@ -30,7 +30,7 @@ The requirement conversation is bidirectional: the agent asks focused questions,
 - Docker to run generated-app checks
 - Ollama/Llama 3.2 3B for lightweight tasks; OpenAI model for tasks that need stronger reasoning
 
-Keep the first generated app type constrained to a CRUD application. Within each run, execute planner → test authoring → backend-dev → frontend-dev → quality checks sequentially. Tests are written from the plan and shared API contract before implementation; E4 runs them after implementation and drives the bounded repair loop. Across runs, allow at most two generation activities to execute concurrently by default; additional submitted runs wait in the queue.
+Keep the first generated app type constrained to a CRUD application. Within each run, execute E2A planning → E2B test authoring → backend-dev → frontend-dev → E4 quality checks sequentially. Tests are written from the plan and shared API contract before implementation; E4 runs them after implementation and drives the bounded repair loop. Across runs, allow at most two generation activities to execute concurrently by default; additional submitted runs wait in the queue.
 
 ## Backlog
 
