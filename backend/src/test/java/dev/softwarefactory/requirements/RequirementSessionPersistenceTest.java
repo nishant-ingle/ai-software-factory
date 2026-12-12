@@ -50,7 +50,7 @@ class RequirementSessionPersistenceTest {
                     new RunWriteService(new JdbcTemplate(reopenedDatabase)), (workflowId, input) -> {}, 2, 2);
             Map<?, ?> recoveredRun = (Map<?, ?>) restartedRuns.get(runId).get("run");
             assertEquals("QUEUED", recoveredRun.get("status"));
-            assertEquals(5, ((List<?>) restartedRuns.get(runId).get("stages")).size());
+            assertEquals(6, ((List<?>) restartedRuns.get(runId).get("stages")).size());
         } finally {
             reopenedDatabase.close();
         }

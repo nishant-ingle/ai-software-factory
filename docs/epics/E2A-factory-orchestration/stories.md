@@ -26,7 +26,7 @@ After all E2A stories are implemented and their acceptance criteria pass, create
 
 **Prerequisites:** E2A-S1 and the E2B, E3A, E3B, and E4 stage-handler contracts. **Features:** Sequential workflow stages; activity timeouts/retries; bounded attempts; terminal failure state. **Steps:** Define workflow interface → implement workflow and activity boundaries → configure retry/timeout policies → persist stage outcomes.
 
-**Acceptance criteria:** Stages run E2B planner/API contract → E3A test authoring → E3B backend-dev → E3B frontend-dev → E4 checks; tests are authored before implementation and executed after implementation; activity side effects and model calls occur in activities; transient activity retries are bounded; failed quality checks route to the owning E3B agent and return to quality checks; the repair loop has a separate maximum-attempt limit and exits as passed or failed; workflow resumes according to Temporal history after worker restart.
+**Acceptance criteria:** Stages run E2B planner/API contract → E3A test authoring → E3B workspace setup → E3B backend-dev → E3B frontend-dev → E4 checks; tests are authored before implementation and executed after implementation; activity side effects and model calls occur in activities; transient activity retries are bounded; failed quality checks route to the owning E3B agent and return to quality checks; the repair loop has a separate maximum-attempt limit and exits as passed or failed; workflow resumes according to Temporal history after worker restart.
 
 **Unit/integration tests:** Workflow ordering proves E2B → E3A → E3B → E4; retry then success; retry exhaustion; check → repair → recheck loop; loop limit exits failed; terminal failure state; deterministic history replay.
 

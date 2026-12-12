@@ -1,0 +1,12 @@
+{
+  "name": "generated-app-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:e2e": "playwright test",
+    "test:e2e:list": "playwright test --list"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}

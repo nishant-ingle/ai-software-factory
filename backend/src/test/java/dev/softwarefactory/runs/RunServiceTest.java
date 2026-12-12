@@ -34,7 +34,7 @@ class RunServiceTest {
             Map<?, ?> firstRun = (Map<?, ?>) first.get("run");
             assertEquals("QUEUED", firstRun.get("status"));
             assertEquals("Temporal is unavailable; this run remains queued and will be retried.", firstRun.get("error_summary"));
-            assertEquals(5, ((java.util.List<?>) first.get("stages")).size());
+            assertEquals(6, ((java.util.List<?>) first.get("stages")).size());
 
             AtomicInteger starts = new AtomicInteger();
             RunService recovered = new RunService(db, writes, (workflowId, input) -> starts.incrementAndGet(), 2, 2);

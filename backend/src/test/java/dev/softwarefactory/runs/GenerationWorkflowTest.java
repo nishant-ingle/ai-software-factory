@@ -39,7 +39,7 @@ class GenerationWorkflowTest {
 
             workflow.run(new WorkflowInput(UUID.randomUUID(), UUID.randomUUID(), 1, 2, 2));
 
-            assertEquals(List.of(Stage.PLAN, Stage.PLAN, Stage.TEST_AUTHORING, Stage.BACKEND, Stage.FRONTEND,
+            assertEquals(List.of(Stage.PLAN, Stage.PLAN, Stage.TEST_AUTHORING, Stage.WORKSPACE_SETUP, Stage.BACKEND, Stage.FRONTEND,
                     Stage.QUALITY, Stage.BACKEND, Stage.QUALITY), activities.executed);
             assertEquals(2, activities.planCalls.get(), "the transient plan error must retry once");
             assertTrue(activities.repairContextSeen);

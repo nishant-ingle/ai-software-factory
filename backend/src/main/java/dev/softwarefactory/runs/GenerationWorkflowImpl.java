@@ -32,6 +32,10 @@ public class GenerationWorkflowImpl implements GenerationWorkflow {
         activities.startRun(runId);
         try {
             for (Stage stage : List.of(Stage.PLAN, Stage.TEST_AUTHORING, Stage.BACKEND, Stage.FRONTEND)) {
+                if (stage == Stage.BACKEND) {
+                    int workspaceSetupVersion = Workflow.getVersion("e3b-workspace-setup", Workflow.DEFAULT_VERSION, 1);
+                    if (workspaceSetupVersion == 1) execute(Stage.WORKSPACE_SETUP, 1);
+                }
                 execute(stage, 1);
             }
             for (int attempt = 1; attempt <= input.maxRepairs() + 1; attempt++) {

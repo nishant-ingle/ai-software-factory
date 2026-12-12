@@ -10,13 +10,13 @@ After all E3B stories are implemented and their acceptance criteria pass, create
 
 ### E3B-S1 — Prepare isolated project workspace from template
 
-**Story:** As the factory, each run gets a clean workspace based on the supported CRUD template.
+**Story:** As the factory, each run gets an isolated, reproducible workspace based on the supported CRUD template.
 
-**Prerequisites:** E2A-S1 and E3A-S1. **Features:** Run-specific directory; template copy; Maven/JUnit, Vitest/Testing Library, and Playwright test harnesses; workspace metadata; safe cleanup policy. **Steps:** Resolve the run workspace → materialize the CRUD template and test harnesses while preserving E3A test artifacts → write run metadata → make the workspace path available to implementation activities.
+**Prerequisites:** E2A-S1 and E3A-S1. **Features:** Run-specific directory; versioned template copy; Maven/JUnit, Vitest/Testing Library, and Playwright test harnesses; workspace metadata; safe cleanup policy. **Steps:** Resolve the run workspace → materialize the versioned CRUD template and test harnesses while preserving and verifying E3A test artifacts → write run metadata → make the workspace path available to implementation activities.
 
-**Acceptance criteria:** Runs cannot write into each other's workspaces; path is derived safely from run ID; template baseline and test harnesses are reproducible; existing E3A test files are preserved byte-for-byte; Maven, frontend, and E2E commands can discover the authored tests; failed setup is reported; workspace contains no secrets.
+**Acceptance criteria:** Runs cannot write into each other's workspaces; path is derived safely from run ID; template baseline and test harnesses are reproducible and identified in workspace metadata; existing E3A test files are verified and preserved byte-for-byte; Maven, frontend, and E2E commands can discover the authored tests; failed setup is reported; workspace contains no secrets; setup never deletes workspace files and workspaces are retained for inspection.
 
-**Unit/integration tests:** Workspace path safety; isolation across two runs; template materialization; existing-path handling.
+**Unit/integration tests:** Workspace path safety; isolation across two runs; reproducible template checksum and metadata; byte-for-byte E3A test preservation; existing-path conflicts; malformed manifests; secret-bearing templates.
 
 **UI/UX:** None directly; generated project should include clear run instructions.
 

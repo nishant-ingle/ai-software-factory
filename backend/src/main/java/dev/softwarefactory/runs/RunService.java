@@ -68,7 +68,7 @@ public class RunService {
     public Map<String,Object> get(UUID id) {
         List<Map<String,Object>> rows = db.queryForList("SELECT id AS \"id\",session_id AS \"session_id\",version AS \"version\",workflow_id AS \"workflow_id\",status AS \"status\",current_stage AS \"current_stage\",error_summary AS \"error_summary\",created_at AS \"created_at\",updated_at AS \"updated_at\" FROM generation_run WHERE id=?", id.toString());
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Generation run not found.");
-        List<Map<String,Object>> stages = db.queryForList("SELECT stage AS \"stage\",attempt AS \"attempt\",status AS \"status\",started_at AS \"started_at\",completed_at AS \"completed_at\",error_summary AS \"error_summary\" FROM generation_stage WHERE run_id=? ORDER BY CASE stage WHEN 'PLAN' THEN 1 WHEN 'TEST_AUTHORING' THEN 2 WHEN 'BACKEND' THEN 3 WHEN 'FRONTEND' THEN 4 WHEN 'QUALITY' THEN 5 END,attempt", id.toString());
+        List<Map<String,Object>> stages = db.queryForList("SELECT stage AS \"stage\",attempt AS \"attempt\",status AS \"status\",started_at AS \"started_at\",completed_at AS \"completed_at\",error_summary AS \"error_summary\" FROM generation_stage WHERE run_id=? ORDER BY CASE stage WHEN 'PLAN' THEN 1 WHEN 'TEST_AUTHORING' THEN 2 WHEN 'WORKSPACE_SETUP' THEN 3 WHEN 'BACKEND' THEN 4 WHEN 'FRONTEND' THEN 5 WHEN 'QUALITY' THEN 6 END,attempt", id.toString());
         return Map.of("run", rows.get(0), "stages", stages);
     }
 }

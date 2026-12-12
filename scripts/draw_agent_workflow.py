@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "docs" / "agent-workflow.svg"
 
-WIDTH, HEIGHT = 1240, 1160
+WIDTH, HEIGHT = 1240, 1240
 
 
 def esc(value: str) -> str:
@@ -66,21 +66,23 @@ svg = [
     # Build workflow.
     box(390, 650, 460, 76, "E2B · Planner", "Confirmed snapshot → implementation plan + API contract", "#eef8f1", "#43885b"),
     box(390, 755, 460, 76, "E3A · tester · test-first", "Write tests from plan, API contract, acceptance criteria", "#f2edff", "#7554ad"),
-    box(150, 875, 390, 84, "E3B · backend-dev", "Spring Boot API · schema · migrations", "#eaf6ef", "#43885b"),
-    box(700, 875, 390, 84, "E3B · frontend-dev", "React screens · forms · API integration", "#eaf6ef", "#43885b"),
-    box(420, 1000, 400, 62, "E4 · tester · execute checks", "Build · tests · API integration · acceptance", "#f2edff", "#7554ad"),
+    box(390, 855, 460, 74, "E3B-S1 · workspace setup", "Versioned CRUD template · install test harnesses · preserve E3A tests", "#fff8e6", "#bd8b16"),
+    box(150, 970, 390, 84, "E3B · backend-dev", "Spring Boot API · schema · migrations", "#eaf6ef", "#43885b"),
+    box(700, 970, 390, 84, "E3B · frontend-dev", "React screens · forms · API integration", "#eaf6ef", "#43885b"),
+    box(420, 1090, 400, 62, "E4 · tester · execute checks", "Build · tests · API integration · acceptance", "#f2edff", "#7554ad"),
     arrow(620, 600, 620, 650, color="#43885b", label="Yes", label_x=650, label_y=628),
     arrow(620, 726, 620, 755),
-    arrow(620, 831, 345, 875),
-    arrow(620, 831, 895, 875),
-    arrow(345, 959, 520, 1000),
-    arrow(895, 959, 720, 1000),
+    arrow(620, 831, 620, 855),
+    arrow(620, 929, 345, 970),
+    arrow(620, 929, 895, 970),
+    arrow(345, 1054, 520, 1090),
+    arrow(895, 1054, 720, 1090),
     # Feedback path from checks back to both developers (bounded retries).
-    '<path d="M 420 1031 L 80 1031 L 80 917 L 150 917" fill="none" stroke="#c45b42" stroke-width="2.5" marker-end="url(#arrow)"/>',
-    '<path d="M 820 1031 L 1160 1031 L 1160 917 L 1090 917" fill="none" stroke="#c45b42" stroke-width="2.5" marker-end="url(#arrow)"/>',
-    text(80, 1005, ["Fail: targeted repair"], size=13, weight="600", color="#a34430", anchor="start"),
-    text(1160, 1005, ["Fail: targeted repair"], size=13, weight="600", color="#a34430", anchor="end"),
-    text(620, 1115, ["Pass → package project and show results  ·  Repair limit reached → report failure"], size=14, weight="600", color="#526078"),
+    '<path d="M 420 1121 L 80 1121 L 80 1012 L 150 1012" fill="none" stroke="#c45b42" stroke-width="2.5" marker-end="url(#arrow)"/>',
+    '<path d="M 820 1121 L 1160 1121 L 1160 1012 L 1090 1012" fill="none" stroke="#c45b42" stroke-width="2.5" marker-end="url(#arrow)"/>',
+    text(80, 1095, ["Fail: targeted repair"], size=13, weight="600", color="#a34430", anchor="start"),
+    text(1160, 1095, ["Fail: targeted repair"], size=13, weight="600", color="#a34430", anchor="end"),
+    text(620, 1195, ["Pass → package project and show results  ·  Repair limit reached → report failure"], size=14, weight="600", color="#526078"),
     '</svg>',
 ]
 

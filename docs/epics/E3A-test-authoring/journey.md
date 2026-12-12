@@ -22,7 +22,7 @@ When Temporal retries after a partial filesystem failure, E3A reuses its validat
 
 The suite format is explicit in [`TestAuthoringManifest`](../../../backend/src/main/java/dev/softwarefactory/testing/TestAuthoringManifest.java). Each criterion is either `AUTOMATED` or `MANUAL`; test files declare their kind, criterion IDs, page names, API checks, source, and expected initial status. The validator ties those declarations back to the E2B plan before permitting any writes. Test paths are confined to Java test sources, frontend test sources, and the E2B test harness's `e2e/` directory.
 
-E2A's `GenerationWorkflowImpl` runs `TEST_AUTHORING` before `BACKEND` and `FRONTEND`. The existing workflow test asserts this sequence, and the new handler is a Spring component included in the stage-handler registry. E3B consumes the authored suite; E4 will execute it after implementation.
+E2A's `GenerationWorkflowImpl` runs `TEST_AUTHORING` before E3B's `WORKSPACE_SETUP`, `BACKEND`, and `FRONTEND` stages. E3B workspace setup verifies the recorded file hashes and preserves the authored suite when it installs the project template; E4 executes the suite after implementation.
 
 ## Important implementation choices
 
@@ -50,4 +50,4 @@ E2A's `GenerationWorkflowImpl` runs `TEST_AUTHORING` before `BACKEND` and `FRONT
 
 ## Handoff and limits
 
-E3A now registers the `TEST_AUTHORING` handler and writes source files plus `.factory/test-manifest.json` into each run's workspace before E3B's `BACKEND` and `FRONTEND` stages. E3B must preserve those files when materializing its template; E4 must run them only after the generated project and test harness exist. E3A does not implement application code, install project test dependencies into a generated run, or claim that the authored tests pass. E3B and E4 remain future stage-handler work.
+E3A registers the `TEST_AUTHORING` handler and writes source files plus `.factory/test-manifest.json` into each run's workspace before E3B's workspace setup, backend, and frontend stages. E3B-S1 verifies and preserves those files while materializing its template; E4 must run them only after implementation. E3A does not implement application code, install project test dependencies into a generated run, or claim that the authored tests pass. E3B backend/frontend generation and E4 remain future stage-handler work.
