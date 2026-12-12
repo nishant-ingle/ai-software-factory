@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.*;
+import org.springframework.http.HttpStatus;
 
 @RestController @RequestMapping("/api/requirements")
 public class RequirementsController {
@@ -24,6 +25,16 @@ public class RequirementsController {
   try{s.put("draft",json.readValue((String)s.remove("draft_json"),RequirementDraft.class));}catch(Exception e){throw new IllegalStateException(e);}
   return Map.of("session",s,"messages",messages);
  }
+ @PostMapping("/{id}/messages") public Map<String,Object> chat(@PathVariable UUID id,@Valid @RequestBody ChatRequest r)throws Exception{
+  Map<String,Object> session=get(id); if(!"DRAFT".equals(session.get("session") instanceof Map<?,?> m?m.get("status"):null)) throw new IllegalStateException("This session is not editable");
+  message(id,"user",r.content());
+  RequirementDraft draft=RequirementDraft.empty();
+  String assistant="Thanks, that helps. What are the main things users need to do in the app?";
+  // Model-backed requirement gathering is configured in the next setup slice; retain a useful clarification turn by default.
+  db.update("UPDATE requirement_session SET version=version+1,updated_at=? WHERE id=?",java.sql.Timestamp.from(Instant.now()),id.toString());
+  message(id,"assistant",assistant); return get(id);
+ }
  private void message(UUID id,String role,String content){db.update("INSERT INTO conversation_message(session_id,role,content,created_at) VALUES(?,?,?,?)",id.toString(),role,content,java.sql.Timestamp.from(Instant.now()));}
  public record StartRequest(@NotBlank @Size(max=8000) String prompt){}
+ public record ChatRequest(@NotBlank @Size(max=8000) String content){}
 }
