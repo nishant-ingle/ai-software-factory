@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariDataSource;
+import dev.softwarefactory.backend.BackendApiContractWriter;
 import dev.softwarefactory.requirements.RequirementDraft;
 import dev.softwarefactory.runs.RunContracts.Stage;
 import dev.softwarefactory.runs.RunContracts.StageResult;
@@ -38,7 +39,8 @@ class PlanningStageHandlerTest {
             new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(dataSource);
             UUID runId = seedConfirmedRun(db, json, draft, "changed mutable draft must not be used");
             PlannerAgent planner = agentWithOutput(modelOutput, json);
-            PlanningStageHandler handler = new PlanningStageHandler(db, json, planner, new PlanValidator());
+            PlanningStageHandler handler = new PlanningStageHandler(db, json, planner, new PlanValidator(),
+                    new BackendApiContractWriter(json));
             Path workspace = temporaryDirectory.resolve("workspace").resolve(runId.toString());
 
             StageResult result = handler.execute(runId, workspace, 1, null);
@@ -47,6 +49,8 @@ class PlanningStageHandlerTest {
             Path artifact = workspace.resolve(".factory/plan.json");
             assertTrue(Files.isRegularFile(artifact));
             assertEquals(expected, json.readValue(artifact.toFile(), ImplementationPlan.class));
+            assertTrue(Files.isRegularFile(workspace.resolve(".factory/api-contract.json")));
+            assertEquals("3.0.3", json.readTree(workspace.resolve(".factory/api-contract.json").toFile()).path("openapi").asText());
         }
     }
 
@@ -64,7 +68,7 @@ class PlanningStageHandlerTest {
             new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(dataSource);
             UUID runId = seedConfirmedRun(db, json, draft, "Track books");
             PlanningStageHandler handler = new PlanningStageHandler(db, json,
-                    agentWithOutput(json.writeValueAsString(blocked), json), new PlanValidator());
+                    agentWithOutput(json.writeValueAsString(blocked), json), new PlanValidator(), new BackendApiContractWriter(json));
             Path workspace = temporaryDirectory.resolve("blocked").resolve(runId.toString());
 
             StageResult result = handler.execute(runId, workspace, 1, null);
@@ -90,7 +94,7 @@ class PlanningStageHandlerTest {
                     UUID.randomUUID().toString(), sessionId.toString(), now);
             UUID runId = new RunWriteService(db).create(sessionId, 1);
             PlanningStageHandler handler = new PlanningStageHandler(db, json,
-                    agentWithOutput("{}", json), new PlanValidator());
+                    agentWithOutput("{}", json), new PlanValidator(), new BackendApiContractWriter(json));
 
             ApplicationFailure failure = assertThrows(ApplicationFailure.class,
                     () -> handler.execute(runId, temporaryDirectory, 1, null));

@@ -24,11 +24,13 @@ After all E3B stories are implemented and their acceptance criteria pass, create
 
 **Story:** As a user, I get a Spring Boot backend matching the validated plan.
 
-**Prerequisites:** E2B-S1, E3A-S1, and E3B-S1. **Features:** Backend agent profile; entity/repository/service/controller code; validation; migrations; API contract artifact. **Steps:** Consume validated plan, shared OpenAPI contract, and prewritten backend tests → invoke backend agent in assigned paths → validate changed paths → save result.
+**Implementation walkthrough:** [E3B-S2 journey](./E3B-S2-journey.md).
 
-**Acceptance criteria:** Backend supports planned CRUD operations; generated endpoints match the shared contract; inputs are validated; no embedded secrets; agent reports changed files and build status.
+**Prerequisites:** E2B-S1, E3A-S1, and E3B-S1. **Features:** Backend agent profile; entity/request/service/controller code; concrete JdbcTemplate repositories; validation; deterministic Flyway migration; shared API contract consumption. **Steps:** Consume the validated plan, E2B's shared OpenAPI contract, and checksum-verified prewritten backend tests → derive the concrete repositories and versioned migration from planned entities and fields → invoke the backend agent for the remaining Java production source → validate changed paths and preserve E3A tests → run bounded Maven test/repair attempts → save source hashes and build result. E3B-S3 consumes the same contract.
 
-**Unit/integration tests:** API contract consistency; CRUD service tests; validation tests; migration/context startup test; agent path-boundary test.
+**Acceptance criteria:** Backend supports all and only the planned API operations from `.factory/api-contract.json`; the backend stage verifies that the shared contract matches the validated plan and passes it unchanged to the agent; input DTOs preserve planned JSON names and validate every planned field; the factory creates a stable versioned SQL migration using the plan's closed field-type mapping, and Flyway applies it when the generated app starts; no embedded secrets; E3A tests remain byte-for-byte unchanged; the model can write only backend production Java, and generated files stay within the assigned source and migration paths; the agent reports changed files and Maven build status with a bounded repair attempt when needed.
+
+**Unit/integration tests:** API contract consistency and retry stability; CRUD service/API tests; validation error response; Flyway migration/context startup; unchanged E3A test hashes; agent path-boundary and secret rejection; Maven build status and bounded repair behavior.
 
 **UI/UX:** API errors should have consistent user-readable messages for frontend consumption.
 

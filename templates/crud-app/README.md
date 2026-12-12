@@ -1,6 +1,6 @@
 # Generated application workspace
 
-This directory is the reproducible Spring Boot and React baseline for one factory run. E3A test files are preserved here before E3B implementation begins.
+This directory is the reproducible Spring Boot and React baseline for one factory run. E3A test files are preserved here before E3B implementation begins. The backend uses Spring Web, Validation, JDBC, Flyway migrations, and H2.
 
 ## Backend
 

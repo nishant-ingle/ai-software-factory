@@ -10,7 +10,9 @@ final class TestAuthoringFixtures {
     private TestAuthoringFixtures() {}
 
     static ImplementationPlan plan() {
-        return new ImplementationPlan("1.0", "Book tracker", "Track books", List.of(), List.of(),
+        return new ImplementationPlan("1.0", "Book tracker", "Track books", List.of(),
+                List.of(new ImplementationPlan.PlannedEntity("Book", "A saved book",
+                        List.of(new ImplementationPlan.PlannedField("title", "string", List.of())), List.of())),
                 List.of(new ImplementationPlan.ApiOperation("Book", "List books", "GET", "/api/books",
                         "List saved books", List.of(), List.of("AC-1"))),
                 List.of(new ImplementationPlan.Page("Library", "Saved books", List.of(), List.of("AC-1"))),

@@ -16,6 +16,10 @@ factory:
   workspace:
     root: ${FACTORY_WORKSPACE_ROOT:./output-projects}
     template-root: ${FACTORY_TEMPLATE_ROOT:../templates/crud-app}
+  backend:
+    max-build-repairs: ${FACTORY_BACKEND_MAX_BUILD_REPAIRS:1}
+    build-timeout: ${FACTORY_BACKEND_BUILD_TIMEOUT:PT5M}
+    maven-executable: ${FACTORY_MAVEN_EXECUTABLE:mvn}
   llm:
     provider: ${LLM_PROVIDER:ollama}
     model: ${LLM_MODEL:llama3.2:3b}

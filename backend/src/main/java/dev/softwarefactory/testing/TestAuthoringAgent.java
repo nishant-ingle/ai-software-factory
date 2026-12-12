@@ -2,9 +2,11 @@ package dev.softwarefactory.testing;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.softwarefactory.agents.AgentModel;
 import dev.softwarefactory.agents.AgentProfileLoader;
+import dev.softwarefactory.backend.BackendApiContractWriter;
 import dev.softwarefactory.planning.ImplementationPlan;
 import dev.softwarefactory.planning.PlanningException;
 import dev.softwarefactory.testing.TestAuthoringManifest.ApiCheck;
@@ -17,27 +19,41 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
 public class TestAuthoringAgent {
     private final AgentModel model;
     private final AgentProfileLoader profiles;
     private final ObjectMapper json;
+    private final BackendApiContractWriter contracts;
 
-    public TestAuthoringAgent(AgentModel model, AgentProfileLoader profiles, ObjectMapper json) {
+    @Autowired
+    public TestAuthoringAgent(AgentModel model, AgentProfileLoader profiles, ObjectMapper json, BackendApiContractWriter contracts) {
         this.model = model;
         this.profiles = profiles;
         this.json = json;
+        this.contracts = contracts;
+    }
+
+    public TestAuthoringAgent(AgentModel model, AgentProfileLoader profiles, ObjectMapper json) {
+        this(model, profiles, json, new BackendApiContractWriter(json));
     }
 
     public TestAuthoringManifest author(ImplementationPlan plan) {
+        return author(plan, contracts.create(plan));
+    }
+
+    public TestAuthoringManifest author(ImplementationPlan plan, JsonNode apiContract) {
         if (plan == null || !"1.0".equals(plan.schemaVersion())) {
             throw new TestAuthoringException("Test authoring requires a validated E2B plan with schema version 1.0.", false);
         }
+        validateApiContract(plan, apiContract);
         String response;
         try {
             response = model.complete(systemPrompt(profiles.load("tester")),
-                    "Validated E2B implementation plan and API contract:\n" + json.writeValueAsString(plan));
+                    "Validated E2B implementation plan and shared OpenAPI API contract:\n"
+                            + json.writeValueAsString(Map.of("implementationPlan", plan, "openApiContract", apiContract)));
         } catch (PlanningException error) {
             throw new TestAuthoringException(error.getMessage(), error.retryable(), error);
         } catch (TestAuthoringException error) {
@@ -152,6 +168,13 @@ public class TestAuthoringAgent {
             require(frontendPages.contains(page.name()), "Planned page '" + page.name() + "' has no frontend component test.");
         }
         if (!plan.apiOperations().isEmpty()) require(hasEndToEnd, "A plan with API operations needs at least one end-to-end test scenario.");
+    }
+
+    public void validateApiContract(ImplementationPlan plan, JsonNode apiContract) {
+        if (plan == null || !"1.0".equals(plan.schemaVersion()) || apiContract == null || !apiContract.isObject()
+                || !contracts.create(plan).equals(apiContract)) {
+            throw new TestAuthoringException("Test authoring requires the shared OpenAPI contract generated from the validated plan.", false);
+        }
     }
 
     private void validateTestPath(AuthoredTest test) {

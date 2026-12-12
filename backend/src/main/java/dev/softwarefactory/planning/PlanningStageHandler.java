@@ -1,6 +1,7 @@
 package dev.softwarefactory.planning;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.softwarefactory.backend.BackendApiContractWriter;
 import dev.softwarefactory.requirements.RequirementDraft;
 import dev.softwarefactory.runs.GenerationStageHandler;
 import dev.softwarefactory.runs.RunContracts.Stage;
@@ -23,12 +24,15 @@ public class PlanningStageHandler implements GenerationStageHandler {
     private final ObjectMapper json;
     private final PlannerAgent planner;
     private final PlanValidator validator;
+    private final BackendApiContractWriter contracts;
 
-    public PlanningStageHandler(JdbcTemplate db, ObjectMapper json, PlannerAgent planner, PlanValidator validator) {
+    public PlanningStageHandler(JdbcTemplate db, ObjectMapper json, PlannerAgent planner, PlanValidator validator,
+            BackendApiContractWriter contracts) {
         this.db = db;
         this.json = json;
         this.planner = planner;
         this.validator = validator;
+        this.contracts = contracts;
     }
 
     @Override
@@ -46,13 +50,13 @@ public class PlanningStageHandler implements GenerationStageHandler {
             if (error.retryable()) throw ApplicationFailure.newFailure(error.getMessage(), "PlannerProviderFailure");
             throw ApplicationFailure.newNonRetryableFailure(error.getMessage(), "InvalidPlan");
         }
-        writeArtifact(workspace, plan);
+        writeArtifacts(workspace, plan);
         if (validator.hasBlockingRequirements(plan)) {
             return new StageResult(false,
                     "Planning found " + plan.blockers().size() + " blocking item(s); see .factory/plan.json in the run workspace.",
                     null, "E2B reported implementation blockers.");
         }
-        return new StageResult(true, "Validated implementation plan saved to .factory/plan.json.", null, null);
+        return new StageResult(true, "Validated implementation plan and shared OpenAPI contract saved to .factory/plan.json and .factory/api-contract.json.", null, null);
     }
 
     private RequirementDraft loadConfirmedSnapshot(UUID runId) {
@@ -73,24 +77,34 @@ public class PlanningStageHandler implements GenerationStageHandler {
         }
     }
 
-    private void writeArtifact(Path workspace, ImplementationPlan plan) {
+    private void writeArtifacts(Path workspace, ImplementationPlan plan) {
         Path metadata = workspace.resolve(".factory");
-        Path temporary = null;
         try {
             Files.createDirectories(metadata);
-            temporary = Files.createTempFile(metadata, "plan-", ".tmp");
-            Files.writeString(temporary, json.writerWithDefaultPrettyPrinter().writeValueAsString(plan));
-            try {
-                Files.move(temporary, metadata.resolve("plan.json"), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException unsupported) {
-                Files.move(temporary, metadata.resolve("plan.json"), StandardCopyOption.REPLACE_EXISTING);
-            }
+            byte[] planContents = json.writerWithDefaultPrettyPrinter().writeValueAsBytes(plan);
+            byte[] contractContents = contracts.write(plan);
+            writeAtomically(metadata.resolve("plan.json"), planContents);
+            writeAtomically(metadata.resolve("api-contract.json"), contractContents);
+        } catch (IllegalArgumentException error) {
+            throw ApplicationFailure.newNonRetryableFailure("Validated plan cannot produce the shared OpenAPI contract: "
+                    + error.getMessage(), "PlanContractInvalid");
         } catch (IOException error) {
-            throw ApplicationFailure.newFailure("Validated plan could not be saved to the run workspace.", "PlanArtifactWriteFailure");
-        } finally {
-            if (temporary != null) {
-                try { Files.deleteIfExists(temporary); } catch (IOException ignored) { /* best-effort cleanup */ }
+            throw ApplicationFailure.newFailure("Validated plan and shared API contract could not be saved to the run workspace.",
+                    "PlanArtifactWriteFailure");
+        }
+    }
+
+    private void writeAtomically(Path target, byte[] contents) throws IOException {
+        Path temporary = Files.createTempFile(target.getParent(), "plan-", ".tmp");
+        try {
+            Files.write(temporary, contents);
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
             }
+        } finally {
+            Files.deleteIfExists(temporary);
         }
     }
 }

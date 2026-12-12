@@ -67,7 +67,7 @@ svg = [
     box(390, 650, 460, 76, "E2B · Planner", "Confirmed snapshot → implementation plan + API contract", "#eef8f1", "#43885b"),
     box(390, 755, 460, 76, "E3A · tester · test-first", "Write tests from plan, API contract, acceptance criteria", "#f2edff", "#7554ad"),
     box(390, 855, 460, 74, "E3B-S1 · workspace setup", "Versioned CRUD template · install test harnesses · preserve E3A tests", "#fff8e6", "#bd8b16"),
-    box(150, 970, 390, 84, "E3B · backend-dev", "Spring Boot API · schema · migrations", "#eaf6ef", "#43885b"),
+    box(150, 970, 390, 84, "E3B · backend-dev", "Spring Boot API · shared contract · migrations", "#eaf6ef", "#43885b"),
     box(700, 970, 390, 84, "E3B · frontend-dev", "React screens · forms · API integration", "#eaf6ef", "#43885b"),
     box(420, 1090, 400, 62, "E4 · tester · execute checks", "Build · tests · API integration · acceptance", "#f2edff", "#7554ad"),
     arrow(620, 600, 620, 650, color="#43885b", label="Yes", label_x=650, label_y=628),

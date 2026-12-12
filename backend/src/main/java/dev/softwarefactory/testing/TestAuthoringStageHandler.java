@@ -1,6 +1,7 @@
 package dev.softwarefactory.testing;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.softwarefactory.planning.ImplementationPlan;
 import dev.softwarefactory.runs.GenerationStageHandler;
@@ -24,6 +25,7 @@ import org.springframework.stereotype.Component;
 public class TestAuthoringStageHandler implements GenerationStageHandler {
     private static final String RESPONSE_CACHE = ".factory/test-authoring-response.json";
     private static final String MANIFEST = ".factory/test-manifest.json";
+    private static final String API_CONTRACT = ".factory/api-contract.json";
 
     private final ObjectMapper json;
     private final TestAuthoringAgent agent;
@@ -42,10 +44,16 @@ public class TestAuthoringStageHandler implements GenerationStageHandler {
     public StageResult execute(java.util.UUID runId, Path workspace, int attempt, StageResult repairContext) {
         Path root = safeWorkspace(workspace);
         ImplementationPlan plan = readPlan(root);
+        JsonNode apiContract = readApiContract(root);
+        try {
+            agent.validateApiContract(plan, apiContract);
+        } catch (TestAuthoringException error) {
+            throw ApplicationFailure.newNonRetryableFailure(error.getMessage(), "ApiContractInvalid");
+        }
         TestAuthoringManifest manifest = readCachedResponse(root);
         if (manifest == null) {
             try {
-                manifest = agent.author(plan);
+                manifest = agent.author(plan, apiContract);
             } catch (TestAuthoringException error) {
                 if (error.retryable()) throw ApplicationFailure.newFailure(error.getMessage(), "TestAuthoringProviderFailure");
                 throw ApplicationFailure.newNonRetryableFailure(error.getMessage(), "InvalidTestSuite");
@@ -108,6 +116,19 @@ public class TestAuthoringStageHandler implements GenerationStageHandler {
                     .readValue(cache.toFile());
         } catch (Exception error) {
             throw ApplicationFailure.newNonRetryableFailure("Cached test-authoring response is invalid.", "TestAuthoringCacheInvalid");
+        }
+    }
+
+    private JsonNode readApiContract(Path root) {
+        Path contract = root.resolve(API_CONTRACT);
+        if (Files.isSymbolicLink(contract) || !Files.isRegularFile(contract)) {
+            throw ApplicationFailure.newNonRetryableFailure(
+                    "Test authoring requires E2B's shared .factory/api-contract.json artifact.", "ApiContractMissing");
+        }
+        try {
+            return json.readTree(contract.toFile());
+        } catch (Exception error) {
+            throw ApplicationFailure.newNonRetryableFailure("The shared OpenAPI contract could not be read.", "ApiContractInvalid");
         }
     }
 

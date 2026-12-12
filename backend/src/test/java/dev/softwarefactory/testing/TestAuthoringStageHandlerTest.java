@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.softwarefactory.agents.AgentProfileLoader;
+import dev.softwarefactory.backend.BackendApiContractWriter;
 import dev.softwarefactory.planning.ImplementationPlan;
 import dev.softwarefactory.testing.TestAuthoringManifest.Persisted;
 import io.temporal.failure.ApplicationFailure;
@@ -105,7 +106,10 @@ class TestAuthoringStageHandlerTest {
         Path workspace = temp.resolve(name);
         Path metadata = workspace.resolve(".factory");
         Files.createDirectories(metadata);
-        new ObjectMapper().writeValue(metadata.resolve("plan.json").toFile(), TestAuthoringFixtures.plan());
+        ObjectMapper json = new ObjectMapper();
+        var plan = TestAuthoringFixtures.plan();
+        json.writeValue(metadata.resolve("plan.json").toFile(), plan);
+        json.writeValue(metadata.resolve("api-contract.json").toFile(), new BackendApiContractWriter(json).create(plan));
         return workspace;
     }
 }

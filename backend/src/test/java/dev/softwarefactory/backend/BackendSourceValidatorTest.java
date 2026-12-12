@@ -1,0 +1,73 @@
+package dev.softwarefactory.backend;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.softwarefactory.planning.ImplementationPlan;
+import java.util.LinkedHashMap;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class BackendSourceValidatorTest {
+    private final BackendSourceValidator validator = new BackendSourceValidator();
+
+    @Test
+    void acceptsCompleteBackendWhenEveryRouteMatchesPlanExactly() {
+        assertDoesNotThrow(() -> validator.validateComplete(GeneratedBookFixture.plan(), GeneratedBookFixture.generatedFiles()));
+    }
+
+    @Test
+    void rejectsUnplannedRouteAndMissingPlannedRoute() {
+        var source = new LinkedHashMap<>(GeneratedBookFixture.generatedFiles());
+        String path = "backend/src/main/java/generated/app/book/BookController.java";
+        source.put(path, source.get(path).replace("@GetMapping public List<Book> list()",
+                "@GetMapping(\"/mystery\") public List<Book> list()"));
+
+        assertThrows(IllegalArgumentException.class, () -> validator.validateComplete(GeneratedBookFixture.plan(), source));
+    }
+
+    @Test
+    void requiresAValidationConstraintOnEveryPlannedRequestField() {
+        var source = new LinkedHashMap<>(GeneratedBookFixture.generatedFiles());
+        String path = "backend/src/main/java/generated/app/book/BookRequest.java";
+        source.put(path, source.get(path).replace("@JsonProperty(\"rating\") @NotNull Integer rating",
+                "@JsonProperty(\"rating\") Integer rating"));
+
+        assertThrows(IllegalArgumentException.class, () -> validator.validateComplete(GeneratedBookFixture.plan(), source));
+    }
+
+    @Test
+    void rejectsFilesOutsideBackendAndCredentialLikeValues() {
+        assertThrows(IllegalArgumentException.class, () -> validator.validateDelta(List.of(
+                new BackendGeneration.GeneratedFile("frontend/src/App.jsx", "export default function App() {}"))));
+        assertThrows(IllegalArgumentException.class, () -> validator.validateDelta(List.of(
+                new BackendGeneration.GeneratedFile("backend/src/main/java/generated/app/ApiSecret.java",
+                        "package generated.app; class ApiSecret { String key = \\\"sk-abcdefghijklmnopqrstuvwxyz0123456789\\\"; }"))));
+        assertThrows(IllegalArgumentException.class, () -> validator.validateDelta(List.of(
+                new BackendGeneration.GeneratedFile(BackendSourceValidator.MIGRATION, "-- sk-abcdefghijklmnopqrstuvwxyz0123456789"))));
+    }
+
+    @Test
+    void backendAgentCannotWriteMigrationsBecauseFactoryDerivesThemFromThePlan() {
+        assertTrue(BackendSourceValidator.isMigrationPath("backend/src/main/resources/db/migration/V1__books.sql"));
+        assertFalse(BackendSourceValidator.isMigrationPath("backend/src/main/resources/db/migration/schema.sql"));
+        assertThrows(IllegalArgumentException.class, () -> validator.validateDelta(List.of(new BackendGeneration.GeneratedFile(
+                "backend/src/main/resources/db/migration/V1__books.sql", "CREATE TABLE app_book (id BIGINT PRIMARY KEY);"))));
+    }
+
+    @Test
+    void rejectsPlanFieldsThatCannotMapToSupportedJavaAndSqlTypes() {
+        ImplementationPlan plan = GeneratedBookFixture.plan();
+        var entity = plan.entities().getFirst();
+        var fields = List.of(new ImplementationPlan.PlannedField("title", "string", List.of("entity:Book")),
+                new ImplementationPlan.PlannedField("rating", "money-ish", List.of("entity:Book")));
+        ImplementationPlan invalid = new ImplementationPlan(plan.schemaVersion(), plan.appName(), plan.purpose(),
+                plan.sourceRequirementIds(), List.of(new ImplementationPlan.PlannedEntity(entity.name(), entity.description(), fields,
+                        entity.sourceRequirementIds())), plan.apiOperations(), plan.pages(), plan.acceptanceCriteria(), plan.assumptions(),
+                plan.unsupportedRequirements(), plan.blockers(), plan.dependencies());
+
+        assertThrows(IllegalArgumentException.class, () -> new BackendApiContractWriter(new com.fasterxml.jackson.databind.ObjectMapper()).create(invalid));
+    }
+}

@@ -12,9 +12,9 @@ After all E2B stories are implemented and their acceptance criteria pass, create
 
 **Story:** As a user, I receive a plan that maps confirmed requirements to entities, API operations, pages, and acceptance criteria.
 
-**Prerequisites:** E2A-S1 created a run from a confirmed E1 snapshot. **Features:** Planner profile; structured plan output; unsupported requirement reporting. **Steps:** Define plan schema → load confirmed snapshot → invoke planner → validate output → save plan as a run artifact.
+**Prerequisites:** E2A-S1 created a run from a confirmed E1 snapshot. **Features:** Planner profile; structured plan output; unsupported requirement reporting; deterministic OpenAPI contract. **Steps:** Define plan schema → load confirmed snapshot → invoke planner → validate output → derive `.factory/api-contract.json` from the validated plan → save both run artifacts.
 
-**Acceptance criteria:** Versioned plan schema preserves the confirmed app name, purpose, entities, fields, and assumptions; every confirmed entity, feature, and requested screen traces to the plan; assumptions are not silently added; unsupported/blocking needs are reported; invalid output fails the stage with a useful reason; validated `.factory/plan.json` is available in the run workspace to E3A test authoring and E3B implementation agents. Provider outages are retryable through E2A activity retries, while invalid planner output fails without retrying the same response.
+**Acceptance criteria:** Versioned plan schema preserves the confirmed app name, purpose, entities, fields, and assumptions; every confirmed entity, feature, and requested screen traces to the plan; assumptions are not silently added; unsupported/blocking needs are reported; invalid output fails the stage with a useful reason; validated `.factory/plan.json` and deterministic `.factory/api-contract.json` are available in the run workspace to E3A test authoring and E3B implementation agents; the contract exactly reflects planned paths, methods, schemas, and trace IDs. Provider outages are retryable through E2A activity retries, while invalid planner output fails without retrying the same response.
 
 **Unit/integration tests:** Schema validation; requirement-to-plan traceability; missing/unsupported capability response; planner activity with stub model.
 
