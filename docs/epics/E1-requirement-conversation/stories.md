@@ -16,6 +16,8 @@ The user and requirement-gatherer turn an initial app idea into a reviewable spe
 
 **UI/UX:** Familiar chat layout, clear loading/error state, preserved composer text on failure, keyboard submit, accessible labels, visible draft status. Keep the requirements summary available beside or below the conversation.
 
+**Implementation note:** The session/message store uses the local persistent H2 database by default; clients resume by session ID.
+
 ### E1-S2 — Ask clarifying questions and maintain a structured draft
 
 **Story:** As a user, I can answer focused questions and see the requirement-gatherer update its understanding.
@@ -27,6 +29,8 @@ The user and requirement-gatherer turn an initial app idea into a reviewable spe
 **Unit/integration tests:** Schema validation; merge/update behavior preserves prior answers; model adapter contract with stubbed responses; malformed and incomplete response handling; prompt includes current draft and recent conversation context.
 
 **UI/UX:** Transcript and structured draft are visually distinct; changed fields are easy to spot; open questions and assumptions have labels; provide “I don't know” as a valid response where applicable.
+
+**Implementation note:** The requirement-gatherer is configured through `LLM_PROVIDER`, `LLM_MODEL`, `OLLAMA_BASE_URL`, `OPENAI_API_BASE`, and `OPENAI_API_KEY`. It must return a validated JSON response containing the next assistant turn and full draft.
 
 ### E1-S3 — Review and edit the requirements draft
 
@@ -40,6 +44,8 @@ The user and requirement-gatherer turn an initial app idea into a reviewable spe
 
 **UI/UX:** Review is scannable by sections; use plain language; mark required, optional, assumed, and unanswered items; provide a clear path back to chat; preserve edits when navigating within the session.
 
+**Implementation note:** Draft writes use an expected version; stale edits return a conflict for reload instead of overwriting newer chat updates.
+
 ### E1-S4 — Explicitly confirm and submit requirements
 
 **Story:** As a user, I can explicitly confirm the final requirements and submit them to start app generation.
@@ -51,3 +57,5 @@ The user and requirement-gatherer turn an initial app idea into a reviewable spe
 **Unit/integration tests:** Reject unconfirmed submit; snapshot immutability; idempotency; double-click/concurrent submit yields one run; post-confirmation edit creates a new draft version; confirm does not accept stale draft version.
 
 **UI/UX:** Confirmation action is distinct and names the consequence (“Confirm requirements and start generation”); show a final review/confirmation step; disable while submitting; provide clear success/error feedback and run navigation.
+
+**Implementation note:** E1 writes the immutable snapshot and a unique confirmed-submission record atomically. E2 consumes that record to start the Temporal workflow; repeat confirmation returns the existing submission.

@@ -39,3 +39,21 @@ Epics and implementation-ready stories are in [`docs/epics/`](docs/epics/README.
 ## Agent profiles
 
 Role guidance and boundaries live under [`agents/`](agents/). Shared repository instructions are in [`AGENTS.md`](AGENTS.md). Schemas and prompt templates can be added alongside implementation as the contracts become concrete.
+
+## Run the E1 requirements flow locally
+
+Start Ollama with the configured model or select the OpenAI environment, then launch the API and UI in separate terminals:
+
+```bash
+cd backend
+set -a && source ../.env.example && set +a
+mvn spring-boot:run
+```
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Use a private local env file with `LLM_PROVIDER=openai`, `LLM_MODEL=o4-mini`, and your API key to route the requirement-gatherer through OpenAI. The API reads configuration from environment variables and does not commit credentials. Requirements data persists in the local H2 file database at `backend/data/` by default. After confirmation, E1 stores an immutable requirements snapshot and a unique submission record; E2 will consume that submission to start generation.
