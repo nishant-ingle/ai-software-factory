@@ -4,6 +4,10 @@
 
 The React UI lets the user create and confirm a requirements draft, follow generation, and retrieve the result.
 
+## Epic completion acceptance criterion
+
+After all E5 stories are implemented and their acceptance criteria pass, create `journey.md` in this directory. It must give a detailed, vivid walkthrough of how each story was implemented from the user's perspective, following requirements review through run tracking and project handoff, and point to relevant screens, APIs, and verification evidence. Describe implemented behavior accurately; do not create this file before E5 is complete.
+
 ### E5-S1 — Build the requirements chat and draft review screen
 
 **Story:** As a user, I can chat with the requirement-gatherer and review/edit the structured draft in the same session.

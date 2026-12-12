@@ -4,6 +4,10 @@
 
 The user and requirement-gatherer turn an initial app idea into a reviewable specification. The user explicitly confirms it before any build work begins.
 
+## Epic completion acceptance criterion
+
+After all E1 stories are implemented and their acceptance criteria pass, create `journey.md` in this directory. It must give a detailed, vivid walkthrough of how each story was implemented, how the stories connect into the user experience, and point to the relevant screens, APIs, persistence, and verification evidence. Describe implemented behavior accurately; do not create this file before E1 is complete.
+
 ### E1-S1 — Start and resume a requirements conversation
 
 **Story:** As a user, I can describe an app in my own words, answer follow-up questions, and resume the conversation later.

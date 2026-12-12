@@ -4,6 +4,10 @@
 
 E2A defines the approved plan and API contract; E2B authors the test suite before E3 implementation. E4 runs those checks after implementation, records evidence, and coordinates a bounded repair loop. The tester owns test definitions and acceptance decisions; E3 agents own application code changes.
 
+## Epic completion acceptance criterion
+
+After all E4 stories are implemented and their acceptance criteria pass, create `journey.md` in this directory. It must give a detailed, vivid walkthrough of how each story was implemented, from executing checks through any repair cycle and the final quality report, and point to relevant evidence and outcomes. Describe implemented behavior accurately; do not create this file before E4 is complete.
+
 ### E4-S1 — Run backend and frontend checks
 
 **Story:** As a user, I can tell whether the generated project builds and its tests pass.

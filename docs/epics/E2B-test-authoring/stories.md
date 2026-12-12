@@ -4,6 +4,10 @@
 
 Create an acceptance-mapped test suite from the approved E2A plan and API contract before E3 implementation begins.
 
+## Epic completion acceptance criterion
+
+After all E2B stories are implemented and their acceptance criteria pass, create `journey.md` in this directory. It must give a detailed, vivid walkthrough of how each story was implemented, showing how the approved plan and contract become tests before implementation, and point to relevant test artifacts and verification evidence. Describe implemented behavior accurately; do not create this file before E2B is complete.
+
 ### E2B-S1 — Author tests before implementation (TDD)
 
 **Story:** As the factory, I can turn the approved plan, API contract, and acceptance criteria into tests before implementation starts.

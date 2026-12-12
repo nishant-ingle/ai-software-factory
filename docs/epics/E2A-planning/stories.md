@@ -4,6 +4,10 @@
 
 Turn an explicitly confirmed requirements snapshot into an approved, traceable implementation plan and shared API contract for test authoring and implementation.
 
+## Epic completion acceptance criterion
+
+After all E2A stories are implemented and their acceptance criteria pass, create `journey.md` in this directory. It must give a detailed, vivid walkthrough of how each story was implemented, from the confirmed snapshot through the approved plan and API contract, and point to relevant artifacts and verification evidence. Describe implemented behavior accurately; do not create this file before E2A is complete.
+
 ### E2A-S1 — Create a bounded implementation plan
 
 **Story:** As a user, I receive a plan that maps confirmed requirements to entities, API operations, pages, and acceptance criteria.
