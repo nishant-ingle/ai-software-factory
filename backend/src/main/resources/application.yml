@@ -1,0 +1,7 @@
+spring:
+  datasource:
+    url: ${FACTORY_DB_URL:jdbc:h2:file:./data/factory;AUTO_SERVER=TRUE}
+    username: ${FACTORY_DB_USER:sa}
+    password: ${FACTORY_DB_PASSWORD:}
+  sql.init.mode: always
+server.port: ${FACTORY_PORT:8080}
