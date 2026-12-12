@@ -14,8 +14,8 @@ After all E3A stories are implemented and their acceptance criteria pass, create
 
 **Prerequisites:** E2B-S1. **Features:** Test plan; backend unit/integration tests; frontend component/API tests; contract and end-to-end scenarios; criteria-to-test mapping. **Steps:** Read validated plan and contract → identify verifiable criteria → create test files in the run workspace → validate manifest and paths → mark test-authoring stage complete.
 
-**Acceptance criteria:** Tests are created before E3B implementation activities start; each required criterion maps to tests or is explicitly marked manual/unautomated; backend and frontend tests target the agreed API contract; agent reports files and expected initial red/failing status before code exists; implementation agents preserve the tests.
+**Acceptance criteria:** Tests are created before E3B implementation activities start; each plan criterion maps to one or more test files or is explicitly marked manual with a reason; each planned API operation has backend integration and frontend API coverage; each planned page has a frontend component test; API operations have an end-to-end scenario; agent saves a criteria-to-tests manifest and reports files plus expected initial RED status before code exists; implementation agents preserve the tests byte-for-byte.
 
-**Unit/integration tests:** Criteria-to-test trace completeness; valid test manifest; path-boundary enforcement; deterministic generation from stubbed output; workflow ordering proves E3A completes before E3B-S3/E3B-S4.
+**Unit/integration tests:** Criteria-to-test trace completeness; valid test manifest; path-boundary enforcement; deterministic generation from stubbed output; workflow ordering proves E3A completes before E3B-S2/E3B-S3.
 
 **UI/UX:** No direct user screen required; test plan and criteria mapping are available as run artifacts.

@@ -12,7 +12,7 @@ After all E4 stories are implemented and their acceptance criteria pass, create 
 
 **Story:** As a user, I can tell whether the generated project builds and its tests pass.
 
-**Prerequisites:** E3B-S3 and E3B-S4. **Features:** Execute known commands in the run workspace; capture exit code, duration, and logs. **Steps:** Define supported commands → implement check activity → enforce timeout → persist structured results.
+**Prerequisites:** E3B-S2 and E3B-S3. **Features:** Execute known commands in the run workspace; capture exit code, duration, and logs. **Steps:** Define supported commands → implement check activity → enforce timeout → persist structured results.
 
 **Acceptance criteria:** Backend and frontend checks run; results are attached to the run; timeout/nonzero exit is reported; status is pass/fail/not-run; logs identify the command and stage.
 
@@ -24,7 +24,7 @@ After all E4 stories are implemented and their acceptance criteria pass, create 
 
 **Story:** As a user, I can trust that the generated frontend can use the generated backend together, not just that each side builds independently.
 
-**Prerequisites:** E3B-S3 and E3B-S4. **Features:** Start the generated backend and frontend in a test environment; verify the shared API contract and at least one end-to-end CRUD journey. **Steps:** Define a minimal integration scenario → launch services with test configuration → wait for readiness → run API contract and browser/API smoke checks → capture results and logs.
+**Prerequisites:** E3B-S2 and E3B-S3. **Features:** Start the generated backend and frontend in a test environment; verify the shared API contract and at least one end-to-end CRUD journey. **Steps:** Define a minimal integration scenario → launch services with test configuration → wait for readiness → run API contract and browser/API smoke checks → capture results and logs.
 
 **Acceptance criteria:** Backend and frontend start together using documented configuration; frontend requests match the generated API contract; at least one representative create/read/update/delete workflow succeeds end to end; service startup or integration failures are reported distinctly from unit/build failures; test uses isolated test data and does not require external production services.
 

@@ -1,5 +1,6 @@
 package dev.softwarefactory.planning;
 
-public interface PlanningModel {
-    String complete(String systemPrompt, String userPrompt);
-}
+import dev.softwarefactory.agents.AgentModel;
+
+/** Planner-typed alias for the shared agent model boundary. */
+public interface PlanningModel extends AgentModel {}
