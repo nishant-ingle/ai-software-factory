@@ -6,7 +6,7 @@ Generate a runnable CRUD application from the confirmed spec using the approved 
 
 ## Epic completion acceptance criterion
 
-After all E3 stories are implemented and their acceptance criteria pass, create `journey.md` in this directory. It must give a detailed, vivid walkthrough of how each story was implemented, following a run from workspace setup through backend and frontend generation, and point to relevant artifacts and verification evidence. Describe implemented behavior accurately; do not create this file before E3 is complete.
+After all E3 stories are implemented and their acceptance criteria pass, create `journey.md` in this directory, following the [shared journey specification](../README.md#journeymd-specification). It must give a detailed, vivid walkthrough of how each story was implemented, following a run from workspace setup through backend and frontend generation, and point to relevant artifacts and verification evidence. Describe implemented behavior accurately; do not create this file before E3 is complete.
 
 ### E3-S2 — Prepare isolated project workspace from template
 

@@ -6,7 +6,7 @@ Turn an explicitly confirmed requirements snapshot into an approved, traceable i
 
 ## Epic completion acceptance criterion
 
-After all E2A stories are implemented and their acceptance criteria pass, create `journey.md` in this directory. It must give a detailed, vivid walkthrough of how each story was implemented, from the confirmed snapshot through the approved plan and API contract, and point to relevant artifacts and verification evidence. Describe implemented behavior accurately; do not create this file before E2A is complete.
+After all E2A stories are implemented and their acceptance criteria pass, create `journey.md` in this directory, following the [shared journey specification](../README.md#journeymd-specification). It must give a detailed, vivid walkthrough of how each story was implemented, from the confirmed snapshot through the approved plan and API contract, and point to relevant artifacts and verification evidence. Describe implemented behavior accurately; do not create this file before E2A is complete.
 
 ### E2A-S1 — Create a bounded implementation plan
 

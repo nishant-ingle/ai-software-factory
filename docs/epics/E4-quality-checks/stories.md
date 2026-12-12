@@ -6,7 +6,7 @@ E2A defines the approved plan and API contract; E2B authors the test suite befor
 
 ## Epic completion acceptance criterion
 
-After all E4 stories are implemented and their acceptance criteria pass, create `journey.md` in this directory. It must give a detailed, vivid walkthrough of how each story was implemented, from executing checks through any repair cycle and the final quality report, and point to relevant evidence and outcomes. Describe implemented behavior accurately; do not create this file before E4 is complete.
+After all E4 stories are implemented and their acceptance criteria pass, create `journey.md` in this directory, following the [shared journey specification](../README.md#journeymd-specification). It must give a detailed, vivid walkthrough of how each story was implemented, from executing checks through any repair cycle and the final quality report, and point to relevant evidence and outcomes. Describe implemented behavior accurately; do not create this file before E4 is complete.
 
 ### E4-S1 — Run backend and frontend checks
 

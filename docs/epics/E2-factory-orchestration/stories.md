@@ -6,7 +6,7 @@ Each confirmed requirements snapshot is processed by a visible, durable Temporal
 
 ## Epic completion acceptance criterion
 
-After all E2 stories are implemented and their acceptance criteria pass, create `journey.md` in this directory. It must give a detailed, vivid walkthrough of how each story was implemented, how run creation, workflow execution, status, and concurrency fit together, and point to the relevant workflow/activity behavior and verification evidence. Describe implemented behavior accurately; do not create this file before E2 is complete.
+After all E2 stories are implemented and their acceptance criteria pass, create `journey.md` in this directory, following the [shared journey specification](../README.md#journeymd-specification). It must give a detailed, vivid walkthrough of how each story was implemented, how run creation, workflow execution, status, and concurrency fit together, and point to the relevant workflow/activity behavior and verification evidence. Describe implemented behavior accurately; do not create this file before E2 is complete.
 
 ### E2-S1 — Create a generation run from a confirmed snapshot
 

@@ -2,6 +2,24 @@
 
 The epic folders below are the authoritative implementation backlog. Read the story file for the epic before starting its work. Story IDs are stable references for commits and discussion.
 
+## `journey.md` specification
+
+Each epic directory gets a `journey.md` only after every story in that epic is implemented and its acceptance criteria pass. The epic's completion criterion in `stories.md` is the trigger; do not create a placeholder or describe unfinished work as complete.
+
+The document is a readable, evidence-based implementation walkthrough for a developer or reviewer who wants to understand what happens and how the epic was built. It should be vivid and concrete, but must not invent behavior, user dialogue, test results, or implementation details. Clearly label any limitation or dependency on another epic.
+
+Use this structure, adapting the headings to fit the epic:
+
+1. **Title and outcome:** identify the epic and the capability it delivers.
+2. **End-to-end walkthrough:** follow a concrete scenario in chronological order, from the epic's entry condition to its completed outcome. Explain what the user or system observes at each important step.
+3. **Story-by-story implementation:** include a subsection for every story ID. Describe the behavior implemented, how it connects to the other stories, and the key code/artifact locations. Do not skip stories that are internal or invisible to users.
+4. **Important implementation choices:** explain relevant contracts, state transitions, persistence, agent/workflow boundaries, retries, or UI decisions, and why they matter to this journey.
+5. **Failure and recovery paths:** show how meaningful errors, retries, conflicts, or terminal failures behave where the epic supports them.
+6. **Verification trail:** list the checks actually run and their outcomes, linking to test files, reports, generated artifacts, or other evidence. Never claim a check passed if it was not run.
+7. **Handoff and limits:** state what is ready for the next epic, what remains out of scope, and any known gaps that affect this epic's outcome.
+
+Use links relative to the journey file for source files and artifacts. Keep the walkthrough grounded in actual behavior; distinguish a user-visible flow from internal implementation details, and explain the relationship between them in plain language.
+
 | Epic | Outcome | Prerequisites |
 |---|---|---|
 | [E1 — Requirement conversation](E1-requirement-conversation/stories.md) | Gather, review, and explicitly confirm app requirements | None |

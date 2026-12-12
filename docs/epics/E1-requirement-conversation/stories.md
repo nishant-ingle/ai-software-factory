@@ -6,7 +6,7 @@ The user and requirement-gatherer turn an initial app idea into a reviewable spe
 
 ## Epic completion acceptance criterion
 
-After all E1 stories are implemented and their acceptance criteria pass, create `journey.md` in this directory. It must give a detailed, vivid walkthrough of how each story was implemented, how the stories connect into the user experience, and point to the relevant screens, APIs, persistence, and verification evidence. Describe implemented behavior accurately; do not create this file before E1 is complete.
+After all E1 stories are implemented and their acceptance criteria pass, create `journey.md` in this directory, following the [shared journey specification](../README.md#journeymd-specification). It must give a detailed, vivid walkthrough of how each story was implemented, how the stories connect into the user experience, and point to the relevant screens, APIs, persistence, and verification evidence. Describe implemented behavior accurately; do not create this file before E1 is complete.
 
 ### E1-S1 — Start and resume a requirements conversation
 
