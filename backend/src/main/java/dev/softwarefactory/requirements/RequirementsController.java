@@ -34,7 +34,16 @@ public class RequirementsController {
   db.update("UPDATE requirement_session SET version=version+1,updated_at=? WHERE id=?",java.sql.Timestamp.from(Instant.now()),id.toString());
   message(id,"assistant",assistant); return get(id);
  }
+ @PutMapping("/{id}/draft") public Map<String,Object> updateDraft(@PathVariable UUID id,@RequestBody DraftUpdate update)throws Exception{
+  Map<String,Object> current=get(id); Map<?,?> raw=(Map<?,?>)current.get("session");
+  if(!"DRAFT".equals(raw.get("status")))throw new IllegalStateException("Confirmed requirements cannot be edited; create a new draft.");
+  int version=((Number)raw.get("version")).intValue();if(update.version()!=version)throw new org.springframework.web.server.ResponseStatusException(HttpStatus.CONFLICT,"Draft changed; reload before editing.");
+  RequirementDraft d=update.draft(); if(d.purpose()==null||d.purpose().isBlank())throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST,"App purpose is required.");
+  db.update("UPDATE requirement_session SET draft_json=?,version=version+1,updated_at=? WHERE id=? AND version=?",json.writeValueAsString(d),java.sql.Timestamp.from(Instant.now()),id.toString(),version);
+  return get(id);
+ }
  private void message(UUID id,String role,String content){db.update("INSERT INTO conversation_message(session_id,role,content,created_at) VALUES(?,?,?,?)",id.toString(),role,content,java.sql.Timestamp.from(Instant.now()));}
  public record StartRequest(@NotBlank @Size(max=8000) String prompt){}
  public record ChatRequest(@NotBlank @Size(max=8000) String content){}
+ public record DraftUpdate(int version,RequirementDraft draft){}
 }
