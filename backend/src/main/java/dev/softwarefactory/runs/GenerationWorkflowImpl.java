@@ -1,0 +1,108 @@
+package dev.softwarefactory.runs;
+
+import dev.softwarefactory.runs.RunContracts.Stage;
+import dev.softwarefactory.runs.RunContracts.StageResult;
+import dev.softwarefactory.runs.RunContracts.WorkflowInput;
+import io.temporal.activity.ActivityOptions;
+import io.temporal.common.RetryOptions;
+import io.temporal.failure.ActivityFailure;
+import io.temporal.failure.ApplicationFailure;
+import io.temporal.workflow.Workflow;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+
+public class GenerationWorkflowImpl implements GenerationWorkflow {
+    private GenerationActivities activities;
+    private final List<Stage> completed = new ArrayList<>();
+    private java.util.UUID runId;
+    private String status = "QUEUED";
+    private Stage currentStage;
+    private int repairAttempts;
+
+    @Override
+    public void run(WorkflowInput input) {
+        runId = input.runId();
+        activities = Workflow.newActivityStub(GenerationActivities.class,
+                ActivityOptions.newBuilder()
+                        .setStartToCloseTimeout(Duration.ofMinutes(30))
+                        .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(input.activityMaxAttempts()).build())
+                        .build());
+        status = "RUNNING";
+        activities.startRun(runId);
+        try {
+            for (Stage stage : List.of(Stage.PLAN, Stage.TEST_AUTHORING, Stage.BACKEND, Stage.FRONTEND)) {
+                execute(stage, 1);
+            }
+            for (int attempt = 1; attempt <= input.maxRepairs() + 1; attempt++) {
+                repairAttempts = attempt - 1;
+                StageResult result = execute(Stage.QUALITY, attempt);
+                if (result.passed()) {
+                    status = "COMPLETED";
+                    activities.finishRun(runId);
+                    return;
+                }
+                if (attempt > input.maxRepairs()) {
+                    throw ApplicationFailure.newNonRetryableFailure("Quality repair limit reached: " + safe(result.summary()), "QualityRepairLimit");
+                }
+                Stage repairStage = ownerStage(result.owner());
+                if (repairStage == null) {
+                    throw ApplicationFailure.newNonRetryableFailure("Quality check failed without an assigned developer owner.", "UnassignedQualityFailure");
+                }
+                execute(repairStage, attempt + 1, new StageResult(false, result.summary(), result.owner(), result.failedCriterion()));
+                repairAttempts = attempt;
+            }
+        } catch (RuntimeException error) {
+            status = "FAILED";
+            activities.failRun(runId, currentStage,
+                    error instanceof ActivityFailure activityFailure ? activityFailureSummary(activityFailure) : safe(error.getMessage()));
+            throw error;
+        }
+    }
+
+    private StageResult execute(Stage stage, int attempt) {
+        return execute(stage, attempt, null);
+    }
+
+    private StageResult execute(Stage stage, int attempt, StageResult repairContext) {
+        currentStage = stage;
+        activities.startStage(runId, stage, attempt);
+        StageResult result;
+        try {
+            result = activities.executeStage(runId, stage, attempt, repairContext);
+        } catch (ActivityFailure error) {
+            activities.finishStage(runId, stage, attempt, new StageResult(false, activityFailureSummary(error), null, null));
+            throw error;
+        }
+        activities.finishStage(runId, stage, attempt, result);
+        if (!result.passed() && stage != Stage.QUALITY) {
+            throw ApplicationFailure.newNonRetryableFailure(safe(result.summary()), "GenerationStageFailure");
+        }
+        if (result.passed() && !completed.contains(stage)) completed.add(stage);
+        return result;
+    }
+
+    private Stage ownerStage(String owner) {
+        if ("BACKEND".equalsIgnoreCase(owner)) return Stage.BACKEND;
+        if ("FRONTEND".equalsIgnoreCase(owner)) return Stage.FRONTEND;
+        return null;
+    }
+
+    private String activityFailureSummary(ActivityFailure error) {
+        Throwable cause = error;
+        while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+        String message = cause.getMessage();
+        return safe(message == null || message.isBlank() ? "Stage activity failed after bounded retries." : message);
+    }
+
+    private String safe(String value) {
+        if (value == null || value.isBlank()) return "Workflow stage failed. Check worker logs for details.";
+        String sanitized = value.replaceAll("(?i)(api[_ -]?key|token|password)\\s*[:=]\\s*[^ ,;]+", "$1=[redacted]");
+        return sanitized.substring(0, Math.min(800, sanitized.length()));
+    }
+
+    @Override
+    public Progress progress() {
+        return new Progress(runId, status, currentStage, List.copyOf(completed), repairAttempts);
+    }
+}

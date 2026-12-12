@@ -25,11 +25,11 @@ Use links relative to the journey file for source files and artifacts. Keep the 
 | [E1 — Requirement conversation](E1-requirement-conversation/stories.md) | Gather, review, and explicitly confirm app requirements | None |
 | [E2A — Factory orchestration](E2A-factory-orchestration/stories.md) | Run and observe a durable generation workflow | E1 |
 | [E2B — Planning](E2B-planning/stories.md) | Turn confirmed requirements into an approved plan and API contract | E2A-S1 |
-| [E3A — Test authoring](E3-crud-app-generation/E3A-test-authoring/stories.md) | Write acceptance tests from the approved plan and API contract before implementation | E2B-S1 |
-| [E3 — CRUD app generation](E3-crud-app-generation/stories.md) | Generate a consistent Spring Boot/React CRUD app against the plan, contract, and tests | E2B, E3A |
-| [E4 — Quality checks](E4-quality-checks/stories.md) | Execute tests, report results, and route failures back to E3 agents | E3A; E3 implementation for execution |
+| [E3A — CRUD app generation](E3A-crud-app-generation/stories.md) | Generate a consistent Spring Boot/React CRUD app against the plan, contract, and tests | E2B, E3B |
+| [E3B — Test authoring](E3A-crud-app-generation/E3B-test-authoring/stories.md) | Write acceptance tests from the approved plan and API contract before implementation | E2B-S1 |
+| [E4 — Quality checks](E4-quality-checks/stories.md) | Execute tests, report results, and route failures back to E3A agents | E3B; E3A implementation for execution |
 | [E5 — Dashboard and handoff](E5-dashboard-and-handoff/stories.md) | Provide the user-facing workflow and generated project handoff | E1, E2A, E4 |
 
 ## MVP delivery order
 
-Complete E1 as a vertical slice first. The factory must not start planning or generation from a draft; only the explicit confirmation action creates the immutable requirements snapshot consumed by later stages. E2A orchestrates the run; E2B creates the plan and API contract; E3A writes tests before E3 implementation begins. After backend-dev and frontend-dev implement the plan, E4 runs those tests and forms a bounded feedback loop: failures return to the owning E3 agent, followed by rechecks until required criteria pass or the repair limit is reached. Across runs, the default worker capacity is two concurrent generation activities; excess runs queue.
+Complete E1 as a vertical slice first. The factory must not start planning or generation from a draft; only the explicit confirmation action creates the immutable requirements snapshot consumed by later stages. E2A orchestrates the run; E2B creates the plan and API contract; E3B writes tests before E3A backend-dev and frontend-dev implement the plan. E4 runs those tests and forms a bounded feedback loop: failures return to the owning E3A agent, followed by rechecks until required criteria pass or the repair limit is reached. Across runs, the default worker capacity is two concurrent generation activities; excess runs queue.

@@ -4,6 +4,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
@@ -11,9 +13,12 @@ import org.springframework.web.client.RestClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-@SpringBootTest @AutoConfigureMockMvc class RequirementsApiTest {
+@SpringBootTest(properties = "factory.temporal.enabled=false") @AutoConfigureMockMvc class RequirementsApiTest {
  @Autowired MockMvc mvc;
+ @Autowired dev.softwarefactory.runs.GenerationActivitiesImpl stageActivities;
+ @Autowired JdbcTemplate db;
  @TestConfiguration static class StubConfig {
+  @Bean @Primary dev.softwarefactory.runs.GenerationWorkflowStarter workflowStarter(){return (id,input)->{};}
   @Bean @Primary RequirementGatherer gatherer(){return new RequirementGatherer(RestClient.builder(),new ObjectMapper(),"ollama","test","http://localhost","","http://localhost"){
    @Override public Turn respond(String initial,RequirementDraft prior,java.util.List<java.util.Map<String,Object>> history,String message){
     var questions="A sensitive app".equals(initial)?java.util.List.of("Who can see it?"):java.util.List.<String>of();
@@ -77,5 +82,30 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
   mvc.perform(post("/api/requirements/"+confirmedId+"/revisions"))
    .andExpect(status().isCreated()).andExpect(jsonPath("$.session.status").value("DRAFT"))
    .andExpect(jsonPath("$.session.version").value(1)).andExpect(jsonPath("$.session.draft.purpose").value("Track books"));
+ }
+ @Test void runRequiresConfirmedSnapshotAndCreationIsIdempotent() throws Exception {
+  mvc.perform(get("/api/runs/"+java.util.UUID.randomUUID())).andExpect(status().isNotFound());
+  String response=mvc.perform(post("/api/requirements").contentType("application/json").content("{\"prompt\":\"Book tracker\"}"))
+   .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+  String id=response.replaceAll(".*\\\"id\\\":\\\"([^\\\"]+)\".*","$1");
+  mvc.perform(post("/api/runs").contentType("application/json").content("{\"sessionId\":\""+id+"\",\"version\":1}"))
+   .andExpect(status().isConflict());
+  mvc.perform(post("/api/requirements/"+id+"/confirm").contentType("application/json").content("{\"version\":1}"))
+   .andExpect(status().isOk());
+  assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM generation_run WHERE session_id=? AND version=1", Integer.class, id));
+  String run=mvc.perform(post("/api/runs").contentType("application/json").content("{\"sessionId\":\""+id+"\",\"version\":1}"))
+   .andExpect(status().isAccepted()).andExpect(jsonPath("$.run.session_id").value(id))
+   .andExpect(jsonPath("$.run.version").value(1)).andReturn().getResponse().getContentAsString();
+  String runId=run.replaceAll(".*\\\"id\\\":\\\"([^\\\"]+)\".*","$1");
+  mvc.perform(post("/api/runs").contentType("application/json").content("{\"sessionId\":\""+id+"\",\"version\":1}"))
+   .andExpect(status().isAccepted()).andExpect(jsonPath("$.run.id").value(runId));
+  java.util.UUID runUuid=java.util.UUID.fromString(runId);
+  stageActivities.startRun(runUuid);
+  stageActivities.startStage(runUuid,dev.softwarefactory.runs.RunContracts.Stage.PLAN,1);
+  stageActivities.finishStage(runUuid,dev.softwarefactory.runs.RunContracts.Stage.PLAN,1,
+   new dev.softwarefactory.runs.RunContracts.StageResult(true,"Plan saved",null,null));
+  stageActivities.finishRun(runUuid);
+  mvc.perform(get("/api/runs/"+runId)).andExpect(status().isOk()).andExpect(jsonPath("$.run.status").value("COMPLETED"))
+   .andExpect(jsonPath("$.stages.length()").value(5)).andExpect(jsonPath("$.stages[0].status").value("COMPLETED"));
  }
 }

@@ -6,9 +6,19 @@ spring:
   sql.init.mode: always
 server.port: ${FACTORY_PORT:8080}
 factory:
+  workspace:
+    root: ${FACTORY_WORKSPACE_ROOT:./output-projects}
   llm:
     provider: ${LLM_PROVIDER:ollama}
     model: ${LLM_MODEL:llama3.2:3b}
     openai-base: ${OPENAI_API_BASE:https://api.openai.com/v1}
     openai-key: ${OPENAI_API_KEY:}
     ollama-base: ${OLLAMA_BASE_URL:http://localhost:11434}
+  temporal:
+    enabled: ${FACTORY_TEMPORAL_ENABLED:true}
+    target: ${TEMPORAL_TARGET:localhost:7233}
+    namespace: ${TEMPORAL_NAMESPACE:default}
+    task-queue: ${TEMPORAL_TASK_QUEUE:software-factory}
+    max-concurrent-activities: ${FACTORY_MAX_CONCURRENT_ACTIVITIES:2}
+    activity-max-attempts: ${FACTORY_ACTIVITY_MAX_ATTEMPTS:2}
+    max-repairs: ${FACTORY_MAX_REPAIRS:2}

@@ -1,0 +1,74 @@
+package dev.softwarefactory.runs;
+
+import dev.softwarefactory.runs.RunContracts.Stage;
+import dev.softwarefactory.runs.RunContracts.StageResult;
+import io.temporal.failure.ApplicationFailure;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+@Component
+public class GenerationActivitiesImpl implements GenerationActivities {
+    private final JdbcTemplate db;
+    private final RunWorkspaceService workspaces;
+    private final Map<Stage, GenerationStageHandler> handlers;
+
+    public GenerationActivitiesImpl(JdbcTemplate db, RunWorkspaceService workspaces, List<GenerationStageHandler> handlers) {
+        this.db = db;
+        this.workspaces = workspaces;
+        this.handlers = handlers.stream().collect(Collectors.toMap(GenerationStageHandler::stage, Function.identity()));
+    }
+
+    @Override public void startRun(UUID runId) {
+        db.update("UPDATE generation_run SET status='RUNNING',error_summary=NULL,updated_at=? WHERE id=? AND status='QUEUED'",
+                Timestamp.from(Instant.now()), runId.toString());
+    }
+
+    @Override public void startStage(UUID runId, Stage stage, int attempt) {
+        Timestamp now = Timestamp.from(Instant.now());
+        db.update("UPDATE generation_run SET current_stage=?,updated_at=? WHERE id=?", stage.name(), now, runId.toString());
+        db.update("MERGE INTO generation_stage(run_id,stage,attempt,status,started_at,completed_at,error_summary) KEY(run_id,stage,attempt) VALUES(?,?,?,'RUNNING',?,NULL,NULL)",
+                runId.toString(), stage.name(), attempt, now);
+    }
+
+    @Override public StageResult executeStage(UUID runId, Stage stage, int attempt, StageResult repairContext) {
+        GenerationStageHandler handler = handlers.get(stage);
+        if (handler == null) {
+            throw ApplicationFailure.newNonRetryableFailure(
+                    "Stage " + stage + " is not configured yet. Its owning epic must register a GenerationStageHandler.",
+                    "StageNotConfigured");
+        }
+        return handler.execute(runId, workspaces.workspaceFor(runId), attempt, repairContext);
+    }
+
+    @Override public void finishStage(UUID runId, Stage stage, int attempt, StageResult result) {
+        String status = result.passed() ? "COMPLETED" : "FAILED";
+        String summary = result.passed() ? null : safe(result.summary());
+        db.update("UPDATE generation_stage SET status=?,completed_at=?,error_summary=? WHERE run_id=? AND stage=? AND attempt=?",
+                status, Timestamp.from(Instant.now()), summary, runId.toString(), stage.name(), attempt);
+        if (!result.passed()) db.update("UPDATE generation_run SET error_summary=?,updated_at=? WHERE id=?",
+                summary, Timestamp.from(Instant.now()), runId.toString());
+    }
+
+    @Override public void finishRun(UUID runId) {
+        db.update("UPDATE generation_run SET status='COMPLETED',current_stage=NULL,error_summary=NULL,updated_at=? WHERE id=?",
+                Timestamp.from(Instant.now()), runId.toString());
+    }
+
+    @Override public void failRun(UUID runId, Stage stage, String safeSummary) {
+        db.update("UPDATE generation_run SET status='FAILED',current_stage=?,error_summary=?,updated_at=? WHERE id=?",
+                stage == null ? null : stage.name(), safe(safeSummary), Timestamp.from(Instant.now()), runId.toString());
+    }
+
+    private String safe(String value) {
+        if (value == null || value.isBlank()) return "Workflow stage failed. Check worker logs for details.";
+        String sanitized = value.replaceAll("(?i)(api[_ -]?key|token|password)\\s*[:=]\\s*[^ ,;]+", "$1=[redacted]");
+        return sanitized.substring(0, Math.min(800, sanitized.length()));
+    }
+}

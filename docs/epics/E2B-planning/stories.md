@@ -14,7 +14,7 @@ After all E2B stories are implemented and their acceptance criteria pass, create
 
 **Prerequisites:** E2A-S1 created a run from a confirmed E1 snapshot. **Features:** Planner profile; structured plan output; unsupported requirement reporting. **Steps:** Define plan schema → load confirmed snapshot → invoke planner → validate output → save plan as a run artifact.
 
-**Acceptance criteria:** Plan covers each requested entity/workflow; assumptions are not silently added; unsupported/blocking needs are reported; invalid output fails the stage with a useful reason; plan is available to E3A and later implementation agents.
+**Acceptance criteria:** Plan covers each requested entity/workflow; assumptions are not silently added; unsupported/blocking needs are reported; invalid output fails the stage with a useful reason; plan is available to E3B test authoring and E3A implementation agents.
 
 **Unit/integration tests:** Schema validation; requirement-to-plan traceability; missing/unsupported capability response; planner activity with stub model.
 

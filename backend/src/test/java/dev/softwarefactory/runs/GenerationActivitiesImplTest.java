@@ -1,0 +1,82 @@
+package dev.softwarefactory.runs;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.zaxxer.hikari.HikariDataSource;
+import dev.softwarefactory.runs.RunContracts.Stage;
+import dev.softwarefactory.runs.RunContracts.StageResult;
+import java.nio.file.Path;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+
+class GenerationActivitiesImplTest {
+    @TempDir Path temporaryDirectory;
+
+    @Test
+    void dispatchesOnlyTheRunWorkspaceAndPersistsRedactedStageFailure() {
+        try (HikariDataSource dataSource = database()) {
+            new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(dataSource);
+            JdbcTemplate db = new JdbcTemplate(dataSource);
+            UUID sessionId = UUID.randomUUID();
+            UUID runId = seedQueuedRun(db, sessionId);
+            RunWorkspaceService workspaces = new RunWorkspaceService(temporaryDirectory.resolve("projects").toString());
+            AtomicReference<Path> usedWorkspace = new AtomicReference<>();
+            GenerationStageHandler handler = new GenerationStageHandler() {
+                @Override public Stage stage() { return Stage.PLAN; }
+                @Override public StageResult execute(UUID actualRunId, Path workspace, int attempt, StageResult repairContext) {
+                    assertEquals(runId, actualRunId);
+                    usedWorkspace.set(workspace);
+                    return new StageResult(false, "api_key=private-value", null, null);
+                }
+            };
+            GenerationActivitiesImpl activities = new GenerationActivitiesImpl(db, workspaces, List.of(handler));
+
+            activities.startRun(runId);
+            assertEquals("RUNNING", db.queryForObject("SELECT status FROM generation_run WHERE id=?", String.class, runId.toString()));
+            activities.startStage(runId, Stage.PLAN, 1);
+            assertEquals("RUNNING", db.queryForObject("SELECT status FROM generation_stage WHERE run_id=? AND stage='PLAN' AND attempt=1", String.class, runId.toString()));
+            StageResult result = activities.executeStage(runId, Stage.PLAN, 1, null);
+            activities.finishStage(runId, Stage.PLAN, 1, result);
+            activities.failRun(runId, Stage.PLAN, result.summary());
+
+            assertEquals(runId.toString(), usedWorkspace.get().getFileName().toString());
+            String runError = db.queryForObject("SELECT error_summary FROM generation_run WHERE id=?", String.class, runId.toString());
+            String stageError = db.queryForObject("SELECT error_summary FROM generation_stage WHERE run_id=? AND stage='PLAN' AND attempt=1", String.class, runId.toString());
+            assertTrue(runError.contains("[redacted]"));
+            assertTrue(stageError.contains("[redacted]"));
+            assertFalse(runError.contains("private-value"));
+            assertFalse(stageError.contains("private-value"));
+            assertEquals("FAILED", db.queryForObject("SELECT status FROM generation_run WHERE id=?", String.class, runId.toString()));
+        }
+    }
+
+    private HikariDataSource database() {
+        HikariDataSource dataSource = new HikariDataSource();
+        dataSource.setJdbcUrl("jdbc:h2:mem:activity_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+        dataSource.setUsername("sa");
+        dataSource.setPassword("");
+        return dataSource;
+    }
+
+    private UUID seedQueuedRun(JdbcTemplate db, UUID sessionId) {
+        Timestamp now = Timestamp.from(Instant.now());
+        db.update("INSERT INTO requirement_session(id,status,draft_json,version,created_at,updated_at) VALUES(?, 'CONFIRMED', '{}', 1, ?, ?)",
+                sessionId.toString(), now, now);
+        db.update("INSERT INTO requirement_snapshot(session_id,version,draft_json,confirmed_at) VALUES(?,1,'{}',?)",
+                sessionId.toString(), now);
+        db.update("INSERT INTO confirmed_submission(id,session_id,version,created_at) VALUES(?,?,1,?)",
+                UUID.randomUUID().toString(), sessionId.toString(), now);
+        new RunWriteService(db).create(sessionId, 1);
+        return UUID.fromString(db.queryForObject("SELECT id FROM generation_run WHERE session_id=?", String.class, sessionId.toString()));
+    }
+}

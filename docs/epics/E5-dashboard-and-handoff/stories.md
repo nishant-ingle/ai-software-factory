@@ -48,7 +48,7 @@ After all E5 stories are implemented and their acceptance criteria pass, create 
 
 **Story:** As a user, I can retrieve and run the generated project when the factory finishes.
 
-**Prerequisites:** E3-S2, E4-S5. **Features:** Package or expose run workspace; project download; run instructions. **Steps:** Define artifact packaging → expose authorized download endpoint → provide README/run commands → show handoff when available.
+**Prerequisites:** E3A-S2, E4-S5. **Features:** Package or expose run workspace; project download; run instructions. **Steps:** Define artifact packaging → expose authorized download endpoint → provide README/run commands → show handoff when available.
 
 **Acceptance criteria:** Completed run exposes generated project files; failed runs can expose available artifacts with clear status; download belongs to the correct run; instructions list prerequisites and commands.
 

@@ -12,11 +12,13 @@ import java.time.Instant;
 import java.util.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.context.ApplicationEventPublisher;
+import dev.softwarefactory.runs.ConfirmedRequirementsEvent;
 
 @RestController @RequestMapping("/api/requirements")
 public class RequirementsController {
- private final JdbcTemplate db; private final ObjectMapper json; private final RequirementGatherer gatherer; private final RequirementWriteService writes;
- public RequirementsController(JdbcTemplate db,ObjectMapper json,RequirementGatherer gatherer,RequirementWriteService writes){this.db=db;this.json=json;this.gatherer=gatherer;this.writes=writes;}
+ private final JdbcTemplate db; private final ObjectMapper json; private final RequirementGatherer gatherer; private final RequirementWriteService writes; private final ApplicationEventPublisher events;
+ public RequirementsController(JdbcTemplate db,ObjectMapper json,RequirementGatherer gatherer,RequirementWriteService writes,ApplicationEventPublisher events){this.db=db;this.json=json;this.gatherer=gatherer;this.writes=writes;this.events=events;}
  @PostMapping @ResponseStatus(HttpStatus.CREATED) public Map<String,Object> start(@Valid @RequestBody StartRequest r)throws Exception{
   RequirementGatherer.Turn turn=gatherer.respond(r.prompt(),RequirementDraft.empty(),List.of(),null);
   UUID id=writes.createSession(turn.draft(),r.prompt(),turn.reply());return get(id);
@@ -59,6 +61,7 @@ public class RequirementsController {
   if(changed!=1)throw new ResponseStatusException(HttpStatus.CONFLICT,"Draft changed; review the latest version.");
   db.update("INSERT INTO requirement_snapshot(session_id,version,draft_json,confirmed_at) VALUES(?,?,?,?)",id.toString(),version,json.writeValueAsString(d),java.sql.Timestamp.from(Instant.now()));
   db.update("INSERT INTO confirmed_submission(id,session_id,version,created_at) VALUES(?,?,?,?)",UUID.randomUUID().toString(),id.toString(),version,java.sql.Timestamp.from(Instant.now()));
+  events.publishEvent(new ConfirmedRequirementsEvent(id,version));
   return snapshot(id,version);
  }
  @PostMapping("/{id}/revisions") @ResponseStatus(HttpStatus.CREATED) @Transactional public Map<String,Object> revise(@PathVariable UUID id){
