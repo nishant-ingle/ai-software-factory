@@ -43,6 +43,11 @@ class RunServiceTest {
             Files.writeString(evidence, "[{\"name\":\"backend\",\"status\":\"FAIL\",\"stage\":\"QUALITY\",\"command\":\"mvn -B test\",\"log\":\"failure\"}]");
             java.util.List<?> attached = (java.util.List<?>) unavailable.get(UUID.fromString((String) firstRun.get("id"))).get("qualityChecks");
             assertEquals("FAIL", ((Map<?, ?>) attached.get(0)).get("status"));
+            Path finalReport = workspaceService.workspaceFor(UUID.fromString((String) firstRun.get("id"))).resolve(QualityReportService.REPORT);
+            Files.createDirectories(finalReport.getParent());
+            Files.writeString(finalReport, "{\"status\":\"FAILED\",\"summary\":\"One failed check\",\"checks\":[],\"unresolvedFailures\":[]}");
+            Map<?, ?> exposedReport = (Map<?, ?>) unavailable.get(UUID.fromString((String) firstRun.get("id"))).get("qualityReport");
+            assertEquals("One failed check", exposedReport.get("summary"));
 
             AtomicInteger starts = new AtomicInteger();
             RunService recovered = new RunService(db, writes, (workflowId, input) -> starts.incrementAndGet(), workspaceService, new com.fasterxml.jackson.databind.ObjectMapper(), 2, 2);

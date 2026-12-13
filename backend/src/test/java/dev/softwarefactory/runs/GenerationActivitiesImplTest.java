@@ -9,6 +9,9 @@ import dev.softwarefactory.runs.RunContracts.Stage;
 import dev.softwarefactory.runs.RunContracts.StageResult;
 import dev.softwarefactory.runs.RunContracts.QualityDecision;
 import dev.softwarefactory.runs.RunContracts.QualityDecisionResult;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -25,7 +28,7 @@ class GenerationActivitiesImplTest {
     @TempDir Path temporaryDirectory;
 
     @Test
-    void dispatchesOnlyTheRunWorkspaceAndPersistsRedactedStageFailure() {
+    void dispatchesOnlyTheRunWorkspaceAndPersistsRedactedStageFailure() throws Exception {
         try (HikariDataSource dataSource = database()) {
             new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(dataSource);
             JdbcTemplate db = new JdbcTemplate(dataSource);
@@ -59,6 +62,11 @@ class GenerationActivitiesImplTest {
             assertFalse(runError.contains("private-value"));
             assertFalse(stageError.contains("private-value"));
             assertEquals("FAILED", db.queryForObject("SELECT status FROM generation_run WHERE id=?", String.class, runId.toString()));
+            var report = new ObjectMapper().readValue(workspaces.workspaceFor(runId).resolve(QualityReportService.REPORT).toFile(), new TypeReference<java.util.Map<String,Object>>() {});
+            assertEquals("FAILED", report.get("status"));
+            assertEquals(3, ((List<?>) report.get("checks")).size());
+            assertTrue(((List<?>) report.get("checks")).stream().map(c -> (java.util.Map<?,?>) c).allMatch(c -> "NOT_RUN".equals(c.get("status"))));
+            assertEquals(3, ((List<?>) report.get("unresolvedFailures")).size());
         }
     }
 
@@ -83,6 +91,38 @@ class GenerationActivitiesImplTest {
             activities.recordQualityDecision(runId, 2, new QualityDecisionResult(QualityDecision.ACCEPTED, null, "all checks passed"));
             assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM generation_quality_decision WHERE run_id=?", Integer.class, runId.toString()));
             assertEquals("ACCEPTED", db.queryForObject("SELECT decision FROM generation_quality_decision WHERE run_id=? AND quality_attempt=2", String.class, runId.toString()));
+        }
+    }
+
+    @Test
+    void finalSuccessReportAggregatesChecksRepairDecisionAndEvidenceReferences() throws Exception {
+        try (HikariDataSource dataSource = database()) {
+            new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(dataSource);
+            JdbcTemplate db = new JdbcTemplate(dataSource);
+            UUID runId = seedQueuedRun(db, UUID.randomUUID());
+            RunWorkspaceService workspaces = new RunWorkspaceService(temporaryDirectory.resolve("success-projects").toString());
+            Path checks = workspaces.workspaceFor(runId).resolve(".factory/quality-checks.json");
+            Files.createDirectories(checks.getParent());
+            Files.writeString(checks, """
+                    [{"name":"backend","stage":"QUALITY","status":"PASS","command":"mvn -B test","summary":"passed"},
+                     {"name":"frontend","stage":"QUALITY","status":"PASS","command":"npm run test:run","summary":"passed"},
+                     {"name":"integration","stage":"QUALITY","status":"PASS","command":"CRUD smoke","summary":"passed"}]
+                    """);
+            GenerationActivitiesImpl activities = new GenerationActivitiesImpl(db, workspaces, List.of());
+            activities.recordRepair(runId, 1, "BACKEND", "RUNNING", "update criterion", "failed output", null);
+            activities.recordRepair(runId, 1, "BACKEND", "COMPLETED", "update criterion", "failed output", "fixed");
+            activities.recordQualityDecision(runId, 1, new QualityDecisionResult(QualityDecision.REPAIR_REQUIRED, "BACKEND", "repair available"));
+            activities.recordQualityDecision(runId, 2, new QualityDecisionResult(QualityDecision.ACCEPTED, null, "all passed"));
+            activities.finishRun(runId);
+            var report = new ObjectMapper().readValue(workspaces.workspaceFor(runId).resolve(QualityReportService.REPORT).toFile(), new TypeReference<java.util.Map<String,Object>>() {});
+            assertEquals("COMPLETED", report.get("status"));
+            assertTrue(String.valueOf(report.get("summary")).contains("All required quality checks passed"));
+            assertEquals(3, ((List<?>) report.get("checks")).size());
+            assertEquals(1, ((List<?>) report.get("repairs")).size());
+            assertEquals(2, ((List<?>) report.get("decisions")).size());
+            assertTrue(((List<?>) report.get("unresolvedFailures")).isEmpty());
+            assertTrue(((List<?>) report.get("checks")).stream().map(c -> (java.util.Map<?,?>) c)
+                    .allMatch(c -> String.valueOf(c.get("evidenceReference")).contains("quality-checks.json")));
         }
     }
 

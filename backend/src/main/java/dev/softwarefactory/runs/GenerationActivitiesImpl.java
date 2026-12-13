@@ -4,6 +4,7 @@ import dev.softwarefactory.runs.RunContracts.Stage;
 import dev.softwarefactory.runs.RunContracts.StageResult;
 import dev.softwarefactory.runs.RunContracts.QualityDecisionResult;
 import io.temporal.failure.ApplicationFailure;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -12,17 +13,26 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
 public class GenerationActivitiesImpl implements GenerationActivities {
     private final JdbcTemplate db;
     private final RunWorkspaceService workspaces;
+    private final QualityReportService qualityReports;
     private final Map<Stage, GenerationStageHandler> handlers;
 
     public GenerationActivitiesImpl(JdbcTemplate db, RunWorkspaceService workspaces, List<GenerationStageHandler> handlers) {
+        this(db, workspaces, handlers, new QualityReportService(db, workspaces, new ObjectMapper()));
+    }
+
+    @Autowired
+    public GenerationActivitiesImpl(JdbcTemplate db, RunWorkspaceService workspaces, List<GenerationStageHandler> handlers,
+            QualityReportService qualityReports) {
         this.db = db;
         this.workspaces = workspaces;
+        this.qualityReports = qualityReports;
         this.handlers = handlers.stream().collect(Collectors.toMap(GenerationStageHandler::stage, Function.identity()));
     }
 
@@ -75,11 +85,13 @@ public class GenerationActivitiesImpl implements GenerationActivities {
     }
 
     @Override public void finishRun(UUID runId) {
+        qualityReports.generate(runId, "COMPLETED", null);
         db.update("UPDATE generation_run SET status='COMPLETED',current_stage=NULL,error_summary=NULL,updated_at=? WHERE id=?",
                 Timestamp.from(Instant.now()), runId.toString());
     }
 
     @Override public void failRun(UUID runId, Stage stage, String safeSummary) {
+        qualityReports.generate(runId, "FAILED", safe(safeSummary));
         db.update("UPDATE generation_run SET status='FAILED',current_stage=?,error_summary=?,updated_at=? WHERE id=?",
                 stage == null ? null : stage.name(), safe(safeSummary), Timestamp.from(Instant.now()), runId.toString());
     }
