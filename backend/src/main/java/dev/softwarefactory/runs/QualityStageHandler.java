@@ -19,9 +19,11 @@ public class QualityStageHandler implements GenerationStageHandler {
     private final ObjectMapper json;
     private final Duration timeout;
     private final CommandCheckRunner runner;
+    private final IntegrationCheckRunner integration;
 
     public QualityStageHandler(ObjectMapper json, @Value("${factory.quality.check-timeout:PT5M}") Duration timeout) {
         this.json = json; this.timeout = timeout; this.runner = new CommandCheckRunner(timeout);
+        this.integration = new IntegrationCheckRunner(json, timeout);
     }
 
     @Override public Stage stage() { return Stage.QUALITY; }
@@ -30,6 +32,7 @@ public class QualityStageHandler implements GenerationStageHandler {
         List<CommandCheckRunner.CheckResult> checks = new ArrayList<>();
         check(workspace, "backend", "mvn -B test", Path.of("backend"), checks);
         check(workspace, "frontend", "npm run test:run", Path.of("frontend"), checks);
+        checks.add(integration.run(workspace));
         try {
             Path factoryDirectory = workspace.resolve(".factory").normalize();
             if (!factoryDirectory.startsWith(workspace.normalize()) || Files.isSymbolicLink(factoryDirectory)) throw new IOException("unsafe evidence directory");
@@ -41,7 +44,7 @@ public class QualityStageHandler implements GenerationStageHandler {
             return new StageResult(false, "Quality check results could not be saved: " + error.getMessage(), null, "Persist quality check evidence");
         }
         List<CommandCheckRunner.CheckResult> failed = checks.stream().filter(c -> c.status() != CommandCheckRunner.CheckStatus.PASS).toList();
-        if (failed.isEmpty()) return new StageResult(true, "Backend and frontend test checks passed. Evidence: .factory/quality-checks.json", null, null);
+        if (failed.isEmpty()) return new StageResult(true, "Backend, frontend, and integration checks passed. Evidence: .factory/quality-checks.json", null, null);
         String details = failed.stream().map(c -> c.name() + " " + c.status() + ": " + c.summary() + "\n" + c.log()).reduce((a,b) -> a + "\n" + b).orElse("Unknown check failure");
         String owner = failed.size() == 1 && failed.getFirst().name().equals("backend") ? "BACKEND"
                 : failed.size() == 1 && failed.getFirst().name().equals("frontend") ? "FRONTEND" : null;
