@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event';
 import App from './App.jsx';
 
 const draft = {appName:'Reading tracker',purpose:'Track books I have read',users:['Readers'],entities:[{name:'Book',fields:[{name:'title',type:'string'}]}],features:['Add a book'],screens:['Library'],authentication:'None',constraints:['Local only'],assumptions:['Single user'],openQuestions:['Should it support ratings?']};
-const payload = (messages=['What should the library track?']) => ({session:{id:'session-1',status:'DRAFT',version:1,draft},messages:messages.map((content,i)=>({id:String(i),role:i%2?'user':'assistant',content}))});
+const payload = (messages=['What should the library track?'], overrides={}) => ({session:{id:'session-1',status:'DRAFT',version:1,draft,...overrides},messages:messages.map((content,i)=>({id:String(i),role:i%2?'user':'assistant',content}))});
+const readyPayload=(status='DRAFT')=>payload(['Everything captured.'],{status,draft:{...draft,openQuestions:[]}});
+const runPayload={run:{id:'run-123',session_id:'session-1',version:1,status:'QUEUED'},stages:[],repairs:[],qualityDecisions:[],qualityChecks:[],qualityReport:{}};
 const response = (body, ok=true) => ({ok,json:async()=>body});
 
 beforeEach(()=>{localStorage.clear();global.fetch=vi.fn();});
@@ -75,4 +77,45 @@ describe('requirements gathering and review',()=>{
     expect(await screen.findByRole('alert')).toHaveTextContent('Gatherer unavailable');
     expect(idea).toHaveValue('A personal reading tracker');
   });
+
+describe('final review and generation submission',()=>{
+  it('does not submit a run from a chat turn and explains blocking review items',async()=>{
+    localStorage.setItem('factory-session','session-1');global.fetch.mockResolvedValueOnce(response(payload()));
+    const user=userEvent.setup();render(<App/>);
+    expect(await screen.findByRole('region',{name:'Final requirements snapshot'})).toHaveTextContent('Snapshot version 1');
+    expect(screen.getByRole('button',{name:'Confirm requirements and start generation'})).toBeDisabled();
+    expect(screen.getByRole('list',{name:'Items to resolve before generation'})).toHaveTextContent('Resolve all open questions');
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(global.fetch.mock.calls[0][0]).toContain('/api/requirements/session-1');
+    expect(global.fetch.mock.calls.some(([url])=>String(url).includes('/api/runs'))).toBe(false);
+  });
+
+  it('confirms explicitly, prevents a double submit, and links to the created run',async()=>{
+    localStorage.setItem('factory-session','session-1');
+    let resolveConfirm;global.fetch.mockResolvedValueOnce(response(readyPayload())).mockReturnValueOnce(new Promise(resolve=>{resolveConfirm=resolve;})).mockResolvedValueOnce(response(runPayload)).mockResolvedValueOnce(response(readyPayload('CONFIRMED')));
+    const user=userEvent.setup();render(<App/>);
+    const button=await screen.findByRole('button',{name:'Confirm requirements and start generation'});
+    expect(screen.getByRole('region',{name:'Final requirements snapshot'})).toHaveTextContent('Add a book');
+    await user.dblClick(button);
+    expect(global.fetch.mock.calls.filter(([url])=>String(url).includes('/confirm'))).toHaveLength(1);
+    expect(JSON.parse(global.fetch.mock.calls[1][1].body)).toEqual({version:1});
+    resolveConfirm(response({snapshot:{version:1}}));
+    expect(await screen.findByRole('region',{name:'Generation run'})).toHaveTextContent('run-123');
+    expect(screen.getByRole('link',{name:'View generation run →'})).toHaveAttribute('href','#generation-run');
+    expect(localStorage.getItem('factory-run')).toBe('run-123');
+    expect(global.fetch.mock.calls.filter(([url,options])=>String(url).includes('/api/runs')&&options?.method==='POST')).toHaveLength(1);
+  });
+
+  it('lets the user retry run creation after confirmation succeeds but submission fails',async()=>{
+    localStorage.setItem('factory-session','session-1');
+    global.fetch.mockResolvedValueOnce(response(readyPayload())).mockResolvedValueOnce(response({snapshot:{version:1}})).mockResolvedValueOnce(response({message:'Run service unavailable'},false)).mockResolvedValueOnce(response(readyPayload('CONFIRMED'))).mockResolvedValueOnce(response(runPayload)).mockResolvedValueOnce(response(readyPayload('CONFIRMED')));
+    const user=userEvent.setup();render(<App/>);
+    await user.click(await screen.findByRole('button',{name:'Confirm requirements and start generation'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Run service unavailable');
+    await user.click(await screen.findByRole('button',{name:'Retry generation run submission'}));
+    expect(await screen.findByRole('region',{name:'Generation run'})).toHaveTextContent('run-123');
+    expect(global.fetch.mock.calls.filter(([url,options])=>String(url).includes('/api/runs')&&options?.method==='POST')).toHaveLength(2);
+  });
+});
+
 });
