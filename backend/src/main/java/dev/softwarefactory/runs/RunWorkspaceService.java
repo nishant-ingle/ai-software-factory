@@ -3,6 +3,7 @@ package dev.softwarefactory.runs;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -14,6 +15,21 @@ public class RunWorkspaceService {
 
     public RunWorkspaceService(@Value("${factory.workspace.root:./output-projects}") String root) {
         this.configuredRoot = Path.of(root);
+    }
+
+    public Optional<Path> existingWorkspaceFor(UUID runId) {
+        try {
+            Path rootPath = configuredRoot.toAbsolutePath().normalize();
+            if (!Files.isDirectory(rootPath)) return Optional.empty();
+            Path root = rootPath.toRealPath();
+            Path workspace = root.resolve(runId.toString()).normalize();
+            if (!root.equals(workspace.getParent()) || Files.isSymbolicLink(workspace) || !Files.isDirectory(workspace)) return Optional.empty();
+            Path realWorkspace = workspace.toRealPath();
+            if (!root.equals(realWorkspace.getParent())) return Optional.empty();
+            return Optional.of(realWorkspace);
+        } catch (IOException error) {
+            throw new IllegalStateException("Could not inspect the workspace for run " + runId + ".", error);
+        }
     }
 
     public Path workspaceFor(UUID runId) {

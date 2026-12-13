@@ -7,7 +7,7 @@ const draft = {appName:'Reading tracker',purpose:'Track books I have read',users
 const payload = (messages=['What should the library track?'], overrides={}) => ({session:{id:'session-1',status:'DRAFT',version:1,draft,...overrides},messages:messages.map((content,i)=>({id:String(i),role:i%2?'user':'assistant',content}))});
 const readyPayload=(status='DRAFT')=>payload(['Everything captured.'],{status,draft:{...draft,openQuestions:[]}});
 const runPayload={run:{id:'run-123',session_id:'session-1',version:1,status:'QUEUED'},stages:[],repairs:[],qualityDecisions:[],qualityChecks:[],qualityReport:{}};
-const runDetails=(status='RUNNING',current_stage='BACKEND',checks=[],qualityReport={})=>({...runPayload,run:{...runPayload.run,status,current_stage,error_summary:status==='FAILED'?'Frontend compilation failed because a required module is missing.':null,updated_at:'2026-12-13T10:00:00Z'},stages:[{stage:'PLAN',attempt:1,status:'COMPLETED'},{stage:'TEST_AUTHORING',attempt:1,status:'COMPLETED'},{stage:'WORKSPACE_SETUP',attempt:1,status:'COMPLETED'},{stage:'BACKEND',attempt:1,status:current_stage==='BACKEND'?'RUNNING':'COMPLETED'},{stage:'FRONTEND',attempt:1,status:current_stage==='FRONTEND'?(status==='FAILED'?'FAILED':'RUNNING'):'PENDING'},{stage:'QUALITY',attempt:1,status:'PENDING'}],qualityChecks:checks,qualityReport});
+const runDetails=(status='RUNNING',current_stage='BACKEND',checks=[],qualityReport={})=>({...runPayload,artifact:{available:true,fileCount:8,downloadUrl:'/api/runs/run-123/project.zip',status},run:{...runPayload.run,status,current_stage,error_summary:status==='FAILED'?'Frontend compilation failed because a required module is missing.':null,updated_at:'2026-12-13T10:00:00Z'},stages:[{stage:'PLAN',attempt:1,status:'COMPLETED'},{stage:'TEST_AUTHORING',attempt:1,status:'COMPLETED'},{stage:'WORKSPACE_SETUP',attempt:1,status:'COMPLETED'},{stage:'BACKEND',attempt:1,status:current_stage==='BACKEND'?'RUNNING':'COMPLETED'},{stage:'FRONTEND',attempt:1,status:current_stage==='FRONTEND'?(status==='FAILED'?'FAILED':'RUNNING'):'PENDING'},{stage:'QUALITY',attempt:1,status:'PENDING'}],qualityChecks:checks,qualityReport});
 const response = (body, ok=true) => ({ok,json:async()=>body});
 
 beforeEach(()=>{localStorage.clear();global.fetch=vi.fn();});
@@ -137,7 +137,7 @@ describe('generation run progress and quality results',()=>{
     setup();let runRequest=0;global.fetch.mockImplementation(url=>{if(String(url).includes('/api/runs/')){runRequest++;return Promise.resolve(response(runRequest===1?runDetails('RUNNING','BACKEND'):runDetails('COMPLETED',null,[{name:'backend',stage:'QUALITY',status:'PASS',summary:'Backend suite passed.'}],{status:'COMPLETED',summary:'All checks passed.',checks:[{name:'backend',status:'PASS',summary:'Backend suite passed.'}]})));}return Promise.resolve(response(readyPayload('CONFIRMED')));});render(<App/>);
     expect(await screen.findByText('Currently working on Build backend.')).toBeInTheDocument();
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,2100));});
-    expect(await screen.findByText('Generation completed.')).toBeInTheDocument();
+    expect((await screen.findAllByText('Generation completed.')).length).toBe(2);
     expect(global.fetch.mock.calls.filter(([url])=>String(url).includes('/api/runs/'))).toHaveLength(2);
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,2200));});
     expect(global.fetch.mock.calls.filter(([url])=>String(url).includes('/api/runs/'))).toHaveLength(2);
@@ -148,7 +148,9 @@ describe('generation run progress and quality results',()=>{
     expect(await screen.findByText('Failed at Build frontend')).toBeInTheDocument();
     expect(screen.getByText('Frontend compilation failed because a required module is missing.')).toBeInTheDocument();
     expect(screen.getByText('Two required quality checks remain unresolved.')).toBeInTheDocument();
-    expect(screen.getByText('PASS')).toBeInTheDocument();expect(screen.getByText('FAIL')).toBeInTheDocument();expect(screen.getByText('NOT_RUN')).toBeInTheDocument();
+    const quality=screen.getByRole('region',{name:'Quality report'});expect(quality.querySelector('.quality-status.pass')).toHaveTextContent('PASS');expect(quality.querySelector('.quality-status.fail')).toHaveTextContent('FAIL');expect(quality.querySelector('.quality-status.not_run')).toHaveTextContent('NOT_RUN');
+    expect(screen.getByRole('region',{name:'Generated project handoff'}).textContent).toContain('Partial project files are available below.');
+    expect(screen.getByRole('link',{name:'Download generated project (.zip)'})).toHaveAttribute('href','/api/runs/run-123/project.zip');
     await userEvent.setup().click(screen.getByText('frontend',{selector:'b'}));
     expect(screen.getByText('Cannot resolve module x')).toBeInTheDocument();
   });
@@ -160,8 +162,32 @@ describe('generation run progress and quality results',()=>{
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load run details: Run service unavailable');
     global.fetch.mockImplementation(url=>String(url).includes('/api/runs/')?Promise.resolve(response(runDetails('COMPLETED',null,[],{status:'COMPLETED',summary:'No quality report was produced.'}))):Promise.resolve(response(readyPayload('CONFIRMED'))));
     await userEvent.setup().click(screen.getByRole('button',{name:'Retry run details'}));
-    expect(await screen.findByText('Generation completed.')).toBeInTheDocument();
+    expect((await screen.findAllByText('Generation completed.')).length).toBe(2);
   });
+
+  it('offers completed project download and shows the README prerequisites and commands',async()=>{
+    setup();await route(response(runDetails('COMPLETED',null,[{name:'backend',stage:'QUALITY',status:'PASS',summary:'All backend tests passed.'}],{status:'COMPLETED',summary:'All required checks passed.'})));render(<App/>);
+    expect(await screen.findByRole('link',{name:'Download generated project (.zip)'})).toHaveAttribute('download');
+    expect(screen.getByRole('region',{name:'Generated project handoff'}).textContent).toContain('Quality outcome: COMPLETED — All required checks passed.');
+    await userEvent.setup().click(screen.getByText('Prerequisites and run instructions'));
+    expect(screen.getByText(/Java 21, Apache Maven 3.9 or newer, and Node.js 20/)).toBeInTheDocument();
+    expect(screen.getByText('mvn -f backend/pom.xml spring-boot:run')).toBeInTheDocument();
+    expect(screen.getByText(/npm run dev/)).toBeInTheDocument();
+  });
+
+  it('explains when a terminal failed run has no project files',async()=>{
+    setup();const failed={...runDetails('FAILED','PLAN'),artifact:{available:false,fileCount:0,downloadUrl:'/api/runs/run-123/project.zip',status:'FAILED'}};await route(response(failed));render(<App/>);
+    expect(await screen.findByText('No generated project files are available to download for this run.')).toBeInTheDocument();
+    expect(screen.queryByRole('link',{name:'Download generated project (.zip)'})).not.toBeInTheDocument();
+  });
+
+
+  it('does not imply quality passed when no final quality report exists',async()=>{
+    setup();await route(response(runDetails('COMPLETED',null,[],{})));render(<App/>);
+    expect(await screen.findByText('Quality outcome:')).toBeInTheDocument();
+    expect(screen.getByRole('region',{name:'Generated project handoff'}).textContent).toContain('Quality outcome: NOT_REPORTED');
+  });
+
 });
 
 });
