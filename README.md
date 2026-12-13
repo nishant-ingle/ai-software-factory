@@ -65,3 +65,65 @@ npm run dev
 Use a private local env file with `LLM_PROVIDER=openai`, `LLM_MODEL=o4-mini`, and your API key to route the requirement-gatherer through OpenAI. The planner uses those settings by default; set `FACTORY_PLANNER_PROVIDER` and `FACTORY_PLANNER_MODEL` to configure it separately. The API reads configuration from environment variables and does not commit credentials. Requirements and run state persist in the local H2 file database at `backend/data/` by default. Explicit confirmation creates an immutable snapshot and an after-commit listener starts its run; the UI also submits it to `POST /api/runs`, which safely returns the same run. Stage handlers resolve each run to its own directory below `output-projects/`; override the root with `FACTORY_WORKSPACE_ROOT`. Query a run with `GET /api/runs/{runId}`.
 
 E2A provides the durable workflow, activity retries, status persistence, and worker capacity. E2B planning is registered and writes validated `.factory/plan.json` and `.factory/api-contract.json` artifacts in the run workspace from the confirmed snapshot, shared `AGENTS.md`, and `agents/planner/AGENTS.md`. E3A test authoring writes test files plus `.factory/test-manifest.json` before implementation. E3B prepares the CRUD template, preserves authored tests, and generates the Spring Boot backend and React frontend against the shared contract. E4 runs backend, frontend, and CRUD integration checks, routes eligible failures through bounded repairs, and produces a quality report. E5 exposes run progress, quality results, and a run-scoped project ZIP with setup instructions. Set `FACTORY_AGENTS_ROOT`, `FACTORY_SHARED_INSTRUCTIONS`, or `FACTORY_TEMPLATE_ROOT` if the app is launched from a directory where the defaults do not resolve.
+
+## A user's end-to-end walkthrough
+
+### 1. Start the factory
+
+Start Temporal, the Spring Boot API, and the React UI using the commands above. Keep the Temporal and API terminals running while the factory is generating an app. Open the Vite URL printed in the UI terminal, usually `http://localhost:5173`.
+
+### 2. Describe an idea
+
+In **Your app idea**, enter a prompt in your own words. For example:
+
+> Build a water-intake tracking app. Let me record each glass of water and set a daily goal and glass size. Save my wake-up time and reminder preferences, including timer interval, sound name, and volume. Show today's progress and a history of past days. For this version, store reminder and sound preferences as data; do not schedule real notifications or play audio.
+
+This is a starting point, not a complete specification. The requirement-gatherer asks about details that affect what gets built. For this example, it may clarify the glass size and daily goal, reminder interval and quiet hours, the progress/history screens, and whether data is for one person on one device. The exact questions depend on the prompt and model response. This MVP generates CRUD apps; actual scheduled reminders, background timers, audio playback, and file uploads are outside its supported template. If you need those behaviors, say so during requirements review and expect planning to identify them as unsupported or blocking instead of silently treating saved settings as working reminders or music.
+
+Reply in the conversation, correct misunderstandings, and use the requirements panel to review or edit the structured draft. Assumptions and open questions are shown separately. Save edits before confirming. The factory does not start generation just because you described the idea or sent a chat reply.
+
+### 3. Review and confirm
+
+Read the final requirements summary, including users, features, screens, entities and fields, constraints, assumptions, and open questions. Resolve open questions and save your last edits. When the draft reflects what you want built, select **Confirm requirements and start generation**. This confirmation records an immutable requirements snapshot and submits one run for that version.
+
+### 4. Follow generation and quality checks
+
+The run page shows the current stage in order: planning, test authoring, workspace setup, backend, frontend, and quality checks. The factory writes tests before implementation, then checks the generated Spring Boot and React app together. If a check fails, the workflow may route the issue to the responsible developer agent and rerun checks, up to the configured repair limit (`FACTORY_MAX_REPAIRS`, default `2`).
+
+The factory only marks a run complete when all required automated quality checks pass. It cannot promise that an app has no bugs: automated checks cover the behaviors and criteria they exercise, and you should still try the app yourself. If generation fails or the repair limit is reached, the dashboard shows the failure and report; a partial project may still be available to download.
+
+### 5. Find and run the generated app
+
+With the documented startup command (`cd backend` before `mvn spring-boot:run`), each run's files are stored locally at:
+
+```text
+backend/output-projects/<run-id>/
+```
+
+If `FACTORY_WORKSPACE_ROOT` is set, that configured root is used instead. When files are ready, the run page also offers a ZIP download. The archive includes a generated `README.md` with prerequisites and commands. To run the app from its project directory, use two terminals:
+
+```bash
+# Terminal 1: from the generated project directory
+mvn -f backend/pom.xml spring-boot:run
+```
+
+```bash
+# Terminal 2: from the generated project directory
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the Vite URL printed by the frontend. The frontend proxies `/api` requests to the backend. To stop the generated app, press `Ctrl+C` in both generated-app terminals. The factory's Temporal service, API, and UI are separate processes; leave them running if you want to submit another idea.
+
+### 6. Start another independent idea
+
+The current UI supports **Create a revision**, which starts a new draft based on the confirmed requirements. It does not yet include a session history or a **New idea** button for an unrelated prompt. To begin a separate idea in the same browser, open the browser developer console on the factory UI origin and run:
+
+```js
+localStorage.removeItem('factory-session');
+localStorage.removeItem('factory-run');
+location.reload();
+```
+
+The welcome screen will appear, and you can enter another prompt. This clears only the browser's pointers to the active session and run; it does not delete prior requirements, runs, or generated files from the local database and workspace directory.
