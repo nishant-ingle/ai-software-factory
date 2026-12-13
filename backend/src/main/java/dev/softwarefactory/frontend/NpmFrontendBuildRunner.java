@@ -44,8 +44,9 @@ public class NpmFrontendBuildRunner implements FrontendBuildRunner {
             for (List<String> command : commands) {
                 Files.writeString(log, "\n$ " + String.join(" ", command) + "\n", StandardCharsets.UTF_8,
                         java.nio.file.StandardOpenOption.APPEND);
-                process = new ProcessBuilder(command).directory(workspace.toFile()).redirectErrorStream(true)
-                        .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start();
+                process = dev.softwarefactory.runs.GeneratedProcessEnvironment.removeSecrets(
+                        new ProcessBuilder(command).directory(workspace.toFile()).redirectErrorStream(true)
+                                .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()))).start();
                 if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
                     process.descendants().forEach(ProcessHandle::destroy);
                     process.destroy();

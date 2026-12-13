@@ -91,7 +91,8 @@ public class RunService {
 
     private List<Map<String,Object>> qualityChecks(UUID id) {
         try {
-            Path root = workspaces.workspaceFor(id);
+            Path root = workspaces.existingWorkspaceFor(id).orElse(null);
+            if (root == null) return List.of();
             Path report = root.resolve(".factory/quality-checks.json").normalize();
             if (!report.startsWith(root) || Files.isSymbolicLink(root.resolve(".factory")) || Files.isSymbolicLink(report) || !Files.isRegularFile(report)) return List.of();
             return json.readValue(report.toFile(), new TypeReference<>() {});
@@ -102,7 +103,8 @@ public class RunService {
 
     private Map<String,Object> qualityReport(UUID id) {
         try {
-            Path root = workspaces.workspaceFor(id);
+            Path root = workspaces.existingWorkspaceFor(id).orElse(null);
+            if (root == null) return Map.of();
             Path report = root.resolve(QualityReportService.REPORT).normalize();
             if (!report.startsWith(root) || Files.isSymbolicLink(root.resolve(".factory")) || Files.isSymbolicLink(report) || !Files.isRegularFile(report)) return Map.of();
             return json.readValue(report.toFile(), new TypeReference<>() {});

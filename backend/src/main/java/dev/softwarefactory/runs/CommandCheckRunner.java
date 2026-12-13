@@ -17,7 +17,8 @@ public class CommandCheckRunner {
         long start = System.nanoTime();
         Process process = null;
         try {
-            process = new ProcessBuilder("sh", "-lc", command).directory(directory.toFile()).redirectErrorStream(true).start();
+            process = GeneratedProcessEnvironment.removeSecrets(
+                    new ProcessBuilder("sh", "-c", command).directory(directory.toFile()).redirectErrorStream(true)).start();
             Process running = process;
             java.util.concurrent.CompletableFuture<byte[]> output = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
                 try (var stream = running.getInputStream(); var captured = new java.io.ByteArrayOutputStream()) {

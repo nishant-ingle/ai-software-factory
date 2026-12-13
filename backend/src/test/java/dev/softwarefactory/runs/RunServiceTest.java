@@ -38,7 +38,10 @@ class RunServiceTest {
             assertEquals("Temporal is unavailable; this run remains queued and will be retried.", firstRun.get("error_summary"));
             assertEquals(6, ((java.util.List<?>) first.get("stages")).size());
             assertEquals(java.util.List.of(), first.get("qualityChecks"), "not-yet-written evidence must not appear as passed checks");
-            Path evidence = workspaceService.workspaceFor(UUID.fromString((String) firstRun.get("id"))).resolve(".factory/quality-checks.json");
+            UUID runId = UUID.fromString((String) firstRun.get("id"));
+            assertEquals(java.util.Optional.empty(), workspaceService.existingWorkspaceFor(runId),
+                    "Status reads must not create the workspace before E3B-S1 runs.");
+            Path evidence = workspaceService.workspaceFor(runId).resolve(".factory/quality-checks.json");
             Files.createDirectories(evidence.getParent());
             Files.writeString(evidence, "[{\"name\":\"backend\",\"status\":\"FAIL\",\"stage\":\"QUALITY\",\"command\":\"mvn -B test\",\"log\":\"failure\"}]");
             java.util.List<?> attached = (java.util.List<?>) unavailable.get(UUID.fromString((String) firstRun.get("id"))).get("qualityChecks");

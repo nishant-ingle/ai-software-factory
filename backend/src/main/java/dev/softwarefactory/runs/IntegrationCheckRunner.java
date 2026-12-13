@@ -48,15 +48,17 @@ public class IntegrationCheckRunner {
             int backendPort = freePort(), frontendPort = freePort();
             String isolatedDb = "jdbc:h2:mem:factory_quality_" + java.util.UUID.randomUUID().toString().replace("-", "") + ";DB_CLOSE_DELAY=-1";
             Path backendLog = evidence.resolve("integration-backend.log"), frontendLog = evidence.resolve("integration-frontend.log");
-            ProcessBuilder backendBuilder = new ProcessBuilder("mvn", "-B", "spring-boot:run", "-Dspring-boot.run.arguments=--server.port=" + backendPort)
-                    .directory(backendDir.toFile()).redirectErrorStream(true).redirectOutput(backendLog.toFile());
+            ProcessBuilder backendBuilder = GeneratedProcessEnvironment.removeSecrets(
+                    new ProcessBuilder("mvn", "-B", "spring-boot:run", "-Dspring-boot.run.arguments=--server.port=" + backendPort)
+                            .directory(backendDir.toFile()).redirectErrorStream(true).redirectOutput(backendLog.toFile()));
             backendBuilder.environment().put("FACTORY_APP_DB_URL", isolatedDb);
             backend = backendBuilder.start();
             String backendBase = "http://127.0.0.1:" + backendPort;
             HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
             await(client, URI.create(backendBase + "/api/health"), backend, log, "backend");
-            frontend = new ProcessBuilder("npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", String.valueOf(frontendPort))
-                    .directory(frontendDir.toFile()).redirectErrorStream(true).redirectOutput(frontendLog.toFile()).start();
+            frontend = GeneratedProcessEnvironment.removeSecrets(
+                    new ProcessBuilder("npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", String.valueOf(frontendPort))
+                            .directory(frontendDir.toFile()).redirectErrorStream(true).redirectOutput(frontendLog.toFile())).start();
             awaitFrontend(frontend, frontendLog, frontendPort);
             log.add("Frontend Vite server reported ready on port " + frontendPort + "; its generated API operation manifest matches the shared contract.");
             exerciseCrudWithFrontendClient(root, backendBase, operations, contract, log);
@@ -152,7 +154,8 @@ public class IntegrationCheckRunner {
                 .replace("import.meta.env.VITE_API_BASE_URL ?? ''", json.writeValueAsString(base));
         Files.writeString(root.resolve(".factory/integration-api-client.mjs"), apiSource);
         Files.writeString(smoke, program);
-        ProcessBuilder builder = new ProcessBuilder("node", smoke.toString()).directory(root.resolve(".factory").toFile()).redirectErrorStream(true);
+        ProcessBuilder builder = GeneratedProcessEnvironment.removeSecrets(
+                new ProcessBuilder("node", smoke.toString()).directory(root.resolve(".factory").toFile()).redirectErrorStream(true));
         builder.environment().put("FACTORY_QUALITY_OPERATIONS", json.writeValueAsString(clientOperations));
         builder.environment().put("FACTORY_QUALITY_CASE", json.writeValueAsString(List.of(ops.collection, ops.item, payload, updated)));
         builder.environment().put("FACTORY_QUALITY_ID_PARAMETER", ops.idParameter);

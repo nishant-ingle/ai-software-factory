@@ -20,7 +20,7 @@ On either terminal outcome, the workflow aggregates the latest check artifact, r
 
 ### E4-S1 — Run backend and frontend checks
 
-CommandCheckRunner executes the fixed commands with a timeout, drains subprocess output while retaining a bounded log, and classifies PASS, FAIL, and NOT_RUN. QualityStageHandler writes structured backend and frontend check evidence. RunService attaches it to the run API; the UI presents concise results with expandable commands and logs. See [the S1 walkthrough](E4-S1-journey.md).
+CommandCheckRunner executes the fixed commands with a timeout, drains subprocess output while retaining a bounded log, removes factory credential variables from the child process environment, and classifies PASS, FAIL, and NOT_RUN. The integration runner applies the same environment filter to its generated backend, frontend, and Node smoke-test processes. QualityStageHandler writes structured backend and frontend check evidence. RunService attaches it to the run API; the UI presents concise results with expandable commands and logs. See [the S1 walkthrough](E4-S1-journey.md).
 
 ### E4-S2 — Verify backend/frontend integration
 

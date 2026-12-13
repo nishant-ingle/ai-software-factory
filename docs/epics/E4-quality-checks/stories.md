@@ -14,7 +14,7 @@ After all E4 stories are implemented and their acceptance criteria pass, create 
 
 **Prerequisites:** E3B-S2 and E3B-S3. **Features:** Execute known commands in the run workspace; capture exit code, duration, and logs. **Steps:** Define supported commands → implement check activity → enforce timeout → persist structured results.
 
-**Acceptance criteria:** Backend and frontend checks run; results are attached to the run; timeout/nonzero exit is reported; status is pass/fail/not-run; logs identify the command and stage.
+**Acceptance criteria:** Backend and frontend checks run; results are attached to the run; timeout/nonzero exit is reported; status is pass/fail/not-run; logs identify the command and stage; generated project processes do not inherit factory credential environment variables.
 
 **Unit/integration tests:** Result classification; timeout; nonzero exit; missing command; output truncation/retention behavior.
 

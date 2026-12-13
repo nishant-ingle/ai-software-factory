@@ -35,8 +35,9 @@ public class MavenBackendBuildRunner implements BackendBuildRunner {
                 return result(false, -1, start, command, "Backend build log path is unsafe.", false);
             }
             Files.createDirectories(metadata);
-            process = new ProcessBuilder(executable, "-B", "-f", "backend/pom.xml", "test")
-                    .directory(workspace.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+            process = dev.softwarefactory.runs.GeneratedProcessEnvironment.removeSecrets(
+                    new ProcessBuilder(executable, "-B", "-f", "backend/pom.xml", "test")
+                            .directory(workspace.toFile()).redirectErrorStream(true).redirectOutput(log.toFile())).start();
             if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
                 process.descendants().forEach(ProcessHandle::destroy);
                 process.destroy();
