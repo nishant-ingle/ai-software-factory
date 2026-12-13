@@ -1,0 +1,29 @@
+package dev.softwarefactory.runs;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+
+class CommandCheckRunnerTest {
+    @Test void classifiesPassAndNonzeroExitAndRetainsCommandEvidence() throws Exception {
+        var dir = Files.createTempDirectory("factory-check");
+        var runner = new CommandCheckRunner(Duration.ofSeconds(2));
+        assertEquals(CommandCheckRunner.CheckStatus.PASS, runner.run("ok", "printf passed", dir).status());
+        var failed = runner.run("bad", "printf broken; exit 7", dir);
+        assertEquals(CommandCheckRunner.CheckStatus.FAIL, failed.status());
+        assertEquals(7, failed.exitCode());
+        assertTrue(failed.log().contains("broken"));
+    }
+
+    @Test void classifiesTimeoutAndMissingCommandAsNotRun() throws Exception {
+        var dir = Files.createTempDirectory("factory-check");
+        var timeout = new CommandCheckRunner(Duration.ofMillis(100)).run("slow", "sleep 5", dir);
+        assertEquals(CommandCheckRunner.CheckStatus.FAIL, timeout.status());
+        assertTrue(timeout.summary().contains("timed out"));
+        var missing = new CommandCheckRunner(Duration.ofSeconds(1)).run("missing", "", dir.resolve("missing"));
+        assertEquals(CommandCheckRunner.CheckStatus.NOT_RUN, missing.status());
+    }
+}

@@ -1,0 +1,49 @@
+package dev.softwarefactory.runs;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
+
+/** Runs a known, fixed command in a generated project and bounds both time and retained output. */
+public class CommandCheckRunner {
+    private static final int MAX_LOG_CHARS = 32_000;
+    private final Duration timeout;
+
+    public CommandCheckRunner(Duration timeout) { this.timeout = timeout; }
+
+    public CheckResult run(String name, String command, Path directory) {
+        long start = System.nanoTime();
+        Process process = null;
+        try {
+            process = new ProcessBuilder("sh", "-lc", command).directory(directory.toFile()).redirectErrorStream(true).start();
+            Process running = process;
+            java.util.concurrent.CompletableFuture<byte[]> output = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try { return running.getInputStream().readNBytes(MAX_LOG_CHARS * 4); }
+                catch (IOException error) { return ("Could not read check output: " + error.getMessage()).getBytes(StandardCharsets.UTF_8); }
+            });
+            boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (!finished) { process.descendants().forEach(ProcessHandle::destroyForcibly); process.destroyForcibly(); }
+            process.waitFor(2, TimeUnit.SECONDS);
+            byte[] outputBytes;
+            try { outputBytes = output.get(2, TimeUnit.SECONDS); }
+            catch (Exception outputError) { outputBytes = "[output unavailable after process termination]".getBytes(StandardCharsets.UTF_8); }
+            String log = new String(outputBytes, StandardCharsets.UTF_8);
+            boolean truncated = log.length() > MAX_LOG_CHARS;
+            if (truncated) log = log.substring(0, MAX_LOG_CHARS) + "\n[output truncated]";
+            int exit = finished ? process.exitValue() : -1;
+            CheckStatus status = !finished ? CheckStatus.FAIL : exit == 0 ? CheckStatus.PASS : CheckStatus.FAIL;
+            return new CheckResult(name, command, status, exit, Duration.ofNanos(System.nanoTime() - start).toMillis(), log, truncated,
+                    !finished ? "Check timed out after " + timeout : exit == 0 ? "Check passed" : "Command exited with code " + exit);
+        } catch (Exception error) {
+            if (process != null) process.destroyForcibly();
+            return new CheckResult(name, command, CheckStatus.NOT_RUN, -1, Duration.ofNanos(System.nanoTime() - start).toMillis(),
+                    "", false, "Could not run command: " + error.getMessage());
+        }
+    }
+
+    public enum CheckStatus { PASS, FAIL, NOT_RUN }
+    public record CheckResult(String name, String command, CheckStatus status, int exitCode, long durationMillis,
+            String log, boolean truncated, String summary) {}
+}
