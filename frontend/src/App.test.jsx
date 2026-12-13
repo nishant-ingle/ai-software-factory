@@ -53,6 +53,43 @@ describe('requirements gathering and review',()=>{
     expect(purpose).toHaveValue('Track reading goals and finished books');
   });
 
+  it('requires unsaved draft edits to be saved before sending a chat reply',async()=>{
+    localStorage.setItem('factory-session','session-1');
+    global.fetch.mockResolvedValueOnce(response(payload()))
+      .mockResolvedValueOnce(response(payload(['What should the library track?'],{version:2,draft:{...draft,appName:'Water tracker'}})))
+      .mockResolvedValueOnce(response(payload(['What should the library track?','Include daily totals'],{version:3,draft:{...draft,appName:'Water tracker'}})));
+    const user=userEvent.setup();render(<App/>);
+    const appName=await screen.findByRole('textbox',{name:'App name'});
+    await user.clear(appName);await user.type(appName,'Water tracker');
+    const reply=screen.getByRole('textbox',{name:'Your reply'});
+    await user.type(reply,'Include daily totals');
+    expect(screen.getByRole('button',{name:'Send'})).toBeDisabled();
+    expect(screen.getByText('Save your draft edits before sending a reply.')).toBeInTheDocument();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button',{name:'Save draft'}));
+    await screen.findByText('Draft saved.');
+    expect(screen.getByRole('button',{name:'Send'})).toBeEnabled();
+    await user.click(screen.getByRole('button',{name:'Send'}));
+    expect(await screen.findByText('Include daily totals')).toBeInTheDocument();
+    expect(screen.getByRole('textbox',{name:'App name'})).toHaveValue('Water tracker');
+  });
+
+  it('locks the draft and reply fields while a save is in flight',async()=>{
+    localStorage.setItem('factory-session','session-1');
+    let finishSave;
+    global.fetch.mockResolvedValueOnce(response(payload())).mockReturnValueOnce(new Promise(resolve=>{finishSave=resolve;}));
+    const user=userEvent.setup();render(<App/>);
+    const purpose=await screen.findByRole('textbox',{name:'Purpose (required)'});
+    await user.clear(purpose);await user.type(purpose,'Track daily reading goals');
+    await user.click(screen.getByRole('button',{name:'Save draft'}));
+    expect(purpose).toBeDisabled();
+    expect(screen.getByRole('textbox',{name:'Your reply'})).toBeDisabled();
+    finishSave(response(payload(['What should the library track?'],{version:2,draft:{...draft,purpose:'Track daily reading goals'}})));
+    await screen.findByText('Draft saved.');
+    expect(screen.getByRole('textbox',{name:'Purpose (required)'})).toHaveValue('Track daily reading goals');
+  });
+
   it('shows an empty transcript and a loading state while resuming',async()=>{
     localStorage.setItem('factory-session','session-1');
     let resolve;global.fetch.mockReturnValueOnce(new Promise(r=>{resolve=r;}));
