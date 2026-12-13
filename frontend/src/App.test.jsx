@@ -116,6 +116,33 @@ describe('requirements gathering and review',()=>{
     expect(idea).toHaveValue('A personal reading tracker');
   });
 
+  it('locks the initial prompt while the gatherer is responding',async()=>{
+    let finishStart;global.fetch.mockReturnValueOnce(new Promise(resolve=>{finishStart=resolve;}));
+    const user=userEvent.setup();render(<App/>);
+    const idea=screen.getByRole('textbox',{name:'Your app idea'});
+    await user.type(idea,'A personal reading tracker');
+    await user.click(screen.getByRole('button',{name:/start conversation/i}));
+    expect(idea).toBeDisabled();
+    finishStart(response(payload()));
+    expect(await screen.findByText('What should the library track?')).toBeInTheDocument();
+  });
+
+  it('clears a stale run pointer when starting a fresh conversation',async()=>{
+    localStorage.setItem('factory-run','old-run');
+    global.fetch.mockImplementation((url,options={})=>{
+      if(String(url).includes('/api/runs/'))return Promise.resolve(response({...runDetails('COMPLETED',null),run:{...runPayload.run,id:'old-run',status:'COMPLETED'}}));
+      if(options.method==='POST')return Promise.resolve(response({...payload([]),session:{...payload([]).session,id:'session-new'}}));
+      return Promise.resolve(response(payload([])));
+    });
+    const user=userEvent.setup();render(<App/>);
+    await user.type(screen.getByRole('textbox',{name:'Your app idea'}),'A new app');
+    await user.click(screen.getByRole('button',{name:/start conversation/i}));
+    expect(await screen.findByText('No messages yet. Send a reply to continue.')).toBeInTheDocument();
+    expect(localStorage.getItem('factory-session')).toBe('session-new');
+    expect(localStorage.getItem('factory-run')).toBeNull();
+    expect(screen.queryByRole('region',{name:'Generation run'})).not.toBeInTheDocument();
+  });
+
 describe('final review and generation submission',()=>{
   it('does not submit a run from a chat turn and explains blocking review items',async()=>{
     localStorage.setItem('factory-session','session-1');global.fetch.mockResolvedValueOnce(response(payload()));
