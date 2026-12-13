@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from './App.jsx';
 
@@ -7,10 +7,11 @@ const draft = {appName:'Reading tracker',purpose:'Track books I have read',users
 const payload = (messages=['What should the library track?'], overrides={}) => ({session:{id:'session-1',status:'DRAFT',version:1,draft,...overrides},messages:messages.map((content,i)=>({id:String(i),role:i%2?'user':'assistant',content}))});
 const readyPayload=(status='DRAFT')=>payload(['Everything captured.'],{status,draft:{...draft,openQuestions:[]}});
 const runPayload={run:{id:'run-123',session_id:'session-1',version:1,status:'QUEUED'},stages:[],repairs:[],qualityDecisions:[],qualityChecks:[],qualityReport:{}};
+const runDetails=(status='RUNNING',current_stage='BACKEND',checks=[],qualityReport={})=>({...runPayload,run:{...runPayload.run,status,current_stage,error_summary:status==='FAILED'?'Frontend compilation failed because a required module is missing.':null,updated_at:'2026-12-13T10:00:00Z'},stages:[{stage:'PLAN',attempt:1,status:'COMPLETED'},{stage:'TEST_AUTHORING',attempt:1,status:'COMPLETED'},{stage:'WORKSPACE_SETUP',attempt:1,status:'COMPLETED'},{stage:'BACKEND',attempt:1,status:current_stage==='BACKEND'?'RUNNING':'COMPLETED'},{stage:'FRONTEND',attempt:1,status:current_stage==='FRONTEND'?(status==='FAILED'?'FAILED':'RUNNING'):'PENDING'},{stage:'QUALITY',attempt:1,status:'PENDING'}],qualityChecks:checks,qualityReport});
 const response = (body, ok=true) => ({ok,json:async()=>body});
 
 beforeEach(()=>{localStorage.clear();global.fetch=vi.fn();});
-afterEach(()=>cleanup());
+afterEach(()=>{cleanup();vi.useRealTimers();});
 
 describe('requirements gathering and review',()=>{
   it('starts a conversation and keeps transcript distinct from the editable draft',async()=>{
@@ -115,6 +116,51 @@ describe('final review and generation submission',()=>{
     await user.click(await screen.findByRole('button',{name:'Retry generation run submission'}));
     expect(await screen.findByRole('region',{name:'Generation run'})).toHaveTextContent('run-123');
     expect(global.fetch.mock.calls.filter(([url,options])=>String(url).includes('/api/runs')&&options?.method==='POST')).toHaveLength(2);
+  });
+});
+
+
+describe('generation run progress and quality results',()=>{
+  const setup=()=>{localStorage.setItem('factory-session','session-1');localStorage.setItem('factory-run','run-123');};
+  const route=async(runResponse)=>{global.fetch.mockImplementation(url=>String(url).includes('/api/runs/')?Promise.resolve(runResponse):Promise.resolve(response(readyPayload('CONFIRMED'))));};
+
+  it('renders ordered stage statuses and the active stage',async()=>{
+    setup();await route(response(runDetails('RUNNING','BACKEND')));render(<App/>);
+    expect(await screen.findByRole('region',{name:'Generation run'})).toHaveTextContent('Currently working on Build backend.');
+    const stages=screen.getByRole('list',{name:'Generation stages'});
+    expect([...stages.querySelectorAll('li b')].map(node=>node.textContent)).toEqual(['Plan','Author tests','Set up workspace','Build backend','Build frontend','Run quality checks']);
+    expect(stages).toHaveTextContent('RUNNING');
+    expect(screen.getByText('Quality results will appear when the quality stage runs.')).toBeInTheDocument();
+  });
+
+  it('polls active runs and stops polling after a terminal response',async()=>{
+    setup();let runRequest=0;global.fetch.mockImplementation(url=>{if(String(url).includes('/api/runs/')){runRequest++;return Promise.resolve(response(runRequest===1?runDetails('RUNNING','BACKEND'):runDetails('COMPLETED',null,[{name:'backend',stage:'QUALITY',status:'PASS',summary:'Backend suite passed.'}],{status:'COMPLETED',summary:'All checks passed.',checks:[{name:'backend',status:'PASS',summary:'Backend suite passed.'}]})));}return Promise.resolve(response(readyPayload('CONFIRMED')));});render(<App/>);
+    expect(await screen.findByText('Currently working on Build backend.')).toBeInTheDocument();
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,2100));});
+    expect(await screen.findByText('Generation completed.')).toBeInTheDocument();
+    expect(global.fetch.mock.calls.filter(([url])=>String(url).includes('/api/runs/'))).toHaveLength(2);
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,2200));});
+    expect(global.fetch.mock.calls.filter(([url])=>String(url).includes('/api/runs/'))).toHaveLength(2);
+  });
+
+  it('shows terminal failure stage and distinct pass, fail, and not-run checks',async()=>{
+    setup();const checks=[{name:'backend',stage:'QUALITY',status:'PASS',summary:'Backend suite passed.',log:'Tests: 10, failures: 0'},{name:'frontend',stage:'QUALITY',status:'FAIL',summary:'Frontend compilation failed.',log:'Cannot resolve module x'},{name:'integration',stage:'QUALITY',status:'NOT_RUN',summary:'Integration check did not run.'}];const report={status:'FAILED',summary:'Two required quality checks remain unresolved.',checks,unresolvedFailures:[{check:'frontend',status:'FAIL',summary:'Frontend compilation failed.'},{check:'integration',status:'NOT_RUN',summary:'Integration check did not run.'}]};await route(response(runDetails('FAILED','FRONTEND',checks,report)));render(<App/>);
+    expect(await screen.findByText('Failed at Build frontend')).toBeInTheDocument();
+    expect(screen.getByText('Frontend compilation failed because a required module is missing.')).toBeInTheDocument();
+    expect(screen.getByText('Two required quality checks remain unresolved.')).toBeInTheDocument();
+    expect(screen.getByText('PASS')).toBeInTheDocument();expect(screen.getByText('FAIL')).toBeInTheDocument();expect(screen.getByText('NOT_RUN')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByText('frontend',{selector:'b'}));
+    expect(screen.getByText('Cannot resolve module x')).toBeInTheDocument();
+  });
+
+  it('shows loading and recovers from run API errors with a manual refresh',async()=>{
+    setup();let resolve;global.fetch.mockImplementation(url=>String(url).includes('/api/runs/')?new Promise(r=>{resolve=r;}):Promise.resolve(response(readyPayload('CONFIRMED'))));render(<App/>);
+    expect(await screen.findByText('Loading run details…')).toBeInTheDocument();
+    resolve(response({message:'Run service unavailable'},false));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load run details: Run service unavailable');
+    global.fetch.mockImplementation(url=>String(url).includes('/api/runs/')?Promise.resolve(response(runDetails('COMPLETED',null,[],{status:'COMPLETED',summary:'No quality report was produced.'}))):Promise.resolve(response(readyPayload('CONFIRMED'))));
+    await userEvent.setup().click(screen.getByRole('button',{name:'Retry run details'}));
+    expect(await screen.findByText('Generation completed.')).toBeInTheDocument();
   });
 });
 
