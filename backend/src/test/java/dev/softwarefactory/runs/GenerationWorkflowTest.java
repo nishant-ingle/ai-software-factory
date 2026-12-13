@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.softwarefactory.runs.RunContracts.Stage;
 import dev.softwarefactory.runs.RunContracts.StageResult;
 import dev.softwarefactory.runs.RunContracts.WorkflowInput;
+import dev.softwarefactory.runs.RunContracts.QualityDecisionResult;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowStub;
@@ -44,6 +45,7 @@ class GenerationWorkflowTest {
             assertEquals(2, activities.planCalls.get(), "the transient plan error must retry once");
             assertTrue(activities.repairContextSeen);
             assertEquals(List.of("1:BACKEND:RUNNING", "1:BACKEND:COMPLETED"), activities.repairs);
+            assertEquals(List.of("1:REPAIR_REQUIRED", "2:ACCEPTED"), activities.decisions);
             assertEquals("Book update returns 500", activities.repairCriterion);
             assertEquals("COMPLETED", workflow.progress().status());
             WorkflowReplayer.replayWorkflowExecution(
@@ -149,6 +151,7 @@ class GenerationWorkflowTest {
             assertEquals(Stage.QUALITY, activities.failedAt);
             assertEquals("FAILED", workflow.progress().status());
             assertEquals(List.of("1:BACKEND:RUNNING", "1:BACKEND:COMPLETED"), activities.repairs);
+            assertEquals(List.of("1:REPAIR_REQUIRED", "2:REPAIR_LIMIT_REACHED"), activities.decisions);
         } finally {
             env.close();
         }
@@ -170,6 +173,7 @@ class GenerationWorkflowTest {
             assertEquals(List.of(Stage.PLAN, Stage.PLAN, Stage.TEST_AUTHORING, Stage.WORKSPACE_SETUP, Stage.BACKEND, Stage.FRONTEND,
                     Stage.QUALITY, Stage.FRONTEND, Stage.QUALITY), activities.executed);
             assertEquals(List.of("1:FRONTEND:RUNNING", "1:FRONTEND:COMPLETED"), activities.repairs);
+            assertEquals(List.of("1:REPAIR_REQUIRED", "2:ACCEPTED"), activities.decisions);
             assertTrue(activities.frontendRepairContextSeen);
             assertEquals("Book update returns 500", activities.repairCriterion);
             assertEquals("COMPLETED", workflow.progress().status());
@@ -191,13 +195,34 @@ class GenerationWorkflowTest {
                     WorkflowOptions.newBuilder().setTaskQueue(QUEUE).setWorkflowId("test-failed-repair").build());
             assertThrows(RuntimeException.class, () -> workflow.run(new WorkflowInput(UUID.randomUUID(), UUID.randomUUID(), 1, 2, 1)));
             assertEquals(List.of("1:FRONTEND:RUNNING", "1:FRONTEND:FAILED"), activities.repairs);
+            assertEquals(List.of("1:REPAIR_REQUIRED"), activities.decisions);
             assertEquals(1, activities.qualityCalls, "A failed repair must not trigger an acceptance recheck.");
+        } finally { env.close(); }
+    }
+
+    @Test
+    void persistsReviewRequiredDecisionForUnassignedFailureWithoutChoosingAnAgent() {
+        TestWorkflowEnvironment env=TestWorkflowEnvironment.newInstance();
+        try {
+            RecordingActivities activities=new RecordingActivities();
+            activities.qualityOwner=null;
+            Worker worker=env.newWorker(QUEUE);
+            worker.registerWorkflowImplementationTypes(GenerationWorkflowImpl.class);
+            worker.registerActivitiesImplementations(activities);
+            env.start();
+            GenerationWorkflow workflow=env.getWorkflowClient().newWorkflowStub(GenerationWorkflow.class,
+                    WorkflowOptions.newBuilder().setTaskQueue(QUEUE).setWorkflowId("test-unassigned-quality").build());
+            assertThrows(RuntimeException.class, () -> workflow.run(new WorkflowInput(UUID.randomUUID(), UUID.randomUUID(), 1, 2, 2)));
+            assertEquals(List.of("1:REVIEW_REQUIRED"), activities.decisions);
+            assertTrue(activities.repairs.isEmpty());
+            assertEquals(1, activities.qualityCalls);
         } finally { env.close(); }
     }
 
     private static class RecordingActivities implements GenerationActivities {
         final List<Stage> executed=new ArrayList<>();
         final List<String> repairs=new ArrayList<>();
+        final List<String> decisions=new ArrayList<>();
         final AtomicInteger planCalls=new AtomicInteger();
         int qualityCalls;
         int backendRepairCalls;
@@ -239,6 +264,7 @@ class GenerationWorkflowTest {
         }
         @Override public void finishStage(UUID runId, Stage stage, int attempt, StageResult result) {}
         @Override public void recordRepair(UUID runId, int repairNumber, String owner, String status, String failedCriterion, String failureSummary, String outcomeSummary) { repairs.add(repairNumber + ":" + owner + ":" + status); }
+        @Override public void recordQualityDecision(UUID runId, int qualityAttempt, QualityDecisionResult decision) { decisions.add(qualityAttempt + ":" + decision.decision()); }
         @Override public void finishRun(UUID runId) {}
         @Override public void failRun(UUID runId, Stage stage, String safeSummary) { failedAt=stage; failureSummary=safeSummary; }
     }
@@ -268,6 +294,7 @@ class GenerationWorkflowTest {
         }
         @Override public void finishStage(UUID runId, Stage stage, int attempt, StageResult result) {}
         @Override public void recordRepair(UUID runId, int repairNumber, String owner, String status, String failedCriterion, String failureSummary, String outcomeSummary) {}
+        @Override public void recordQualityDecision(UUID runId, int qualityAttempt, QualityDecisionResult decision) {}
         @Override public void finishRun(UUID runId) {}
         @Override public void failRun(UUID runId, Stage stage, String safeSummary) {}
     }

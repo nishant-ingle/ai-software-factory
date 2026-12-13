@@ -2,6 +2,7 @@ package dev.softwarefactory.runs;
 
 import dev.softwarefactory.runs.RunContracts.Stage;
 import dev.softwarefactory.runs.RunContracts.StageResult;
+import dev.softwarefactory.runs.RunContracts.QualityDecisionResult;
 import io.temporal.failure.ApplicationFailure;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -66,6 +67,11 @@ public class GenerationActivitiesImpl implements GenerationActivities {
             db.update("UPDATE generation_repair SET status=?,outcome_summary=?,completed_at=? WHERE run_id=? AND repair_number=?",
                     status, clip(safe(outcomeSummary), 1000), now, runId.toString(), repairNumber);
         }
+    }
+
+    @Override public void recordQualityDecision(UUID runId, int qualityAttempt, QualityDecisionResult decision) {
+        db.update("MERGE INTO generation_quality_decision(run_id,quality_attempt,decision,owner,reason,evaluated_at) KEY(run_id,quality_attempt) VALUES(?,?,?,?,?,?)",
+                runId.toString(), qualityAttempt, decision.decision().name(), decision.owner(), clip(safe(decision.reason()), 1000), Timestamp.from(Instant.now()));
     }
 
     @Override public void finishRun(UUID runId) {

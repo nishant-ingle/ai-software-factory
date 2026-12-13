@@ -46,8 +46,12 @@ public class QualityStageHandler implements GenerationStageHandler {
         List<CommandCheckRunner.CheckResult> failed = checks.stream().filter(c -> c.status() != CommandCheckRunner.CheckStatus.PASS).toList();
         if (failed.isEmpty()) return new StageResult(true, "Backend, frontend, and integration checks passed. Evidence: .factory/quality-checks.json", null, null);
         String details = failed.stream().map(c -> c.name() + " " + c.status() + ": " + c.summary() + "\n" + c.log()).reduce((a,b) -> a + "\n" + b).orElse("Unknown check failure");
-        String owner = failed.size() == 1 && failed.getFirst().name().equals("backend") ? "BACKEND"
-                : failed.size() == 1 && failed.getFirst().name().equals("frontend") ? "FRONTEND" : null;
+        java.util.Set<String> owners = failed.stream().map(c -> switch (c.name()) {
+            case "backend" -> "BACKEND";
+            case "frontend" -> "FRONTEND";
+            default -> null;
+        }).collect(java.util.stream.Collectors.toSet());
+        String owner = owners.size() == 1 && !owners.contains(null) ? owners.iterator().next() : null;
         return new StageResult(false, details.substring(0, Math.min(8000, details.length())), owner,
                 failed.stream().map(c -> c.name() + " (" + c.stage() + ")").reduce((a,b) -> a + ", " + b).orElse("Quality checks"));
     }

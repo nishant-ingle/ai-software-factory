@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.zaxxer.hikari.HikariDataSource;
 import dev.softwarefactory.runs.RunContracts.Stage;
 import dev.softwarefactory.runs.RunContracts.StageResult;
+import dev.softwarefactory.runs.RunContracts.QualityDecision;
+import dev.softwarefactory.runs.RunContracts.QualityDecisionResult;
 import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -77,6 +79,10 @@ class GenerationActivitiesImplTest {
             assertTrue(failure.contains("[redacted]"));
             assertFalse(failure.contains("secret"));
             assertTrue(db.queryForObject("SELECT completed_at FROM generation_repair WHERE run_id=? AND repair_number=1", Timestamp.class, runId.toString()) != null);
+            activities.recordQualityDecision(runId, 1, new QualityDecisionResult(QualityDecision.REPAIR_REQUIRED, "BACKEND", "assigned with budget remaining"));
+            activities.recordQualityDecision(runId, 2, new QualityDecisionResult(QualityDecision.ACCEPTED, null, "all checks passed"));
+            assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM generation_quality_decision WHERE run_id=?", Integer.class, runId.toString()));
+            assertEquals("ACCEPTED", db.queryForObject("SELECT decision FROM generation_quality_decision WHERE run_id=? AND quality_attempt=2", String.class, runId.toString()));
         }
     }
 

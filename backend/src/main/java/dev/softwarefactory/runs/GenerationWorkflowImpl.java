@@ -3,6 +3,8 @@ package dev.softwarefactory.runs;
 import dev.softwarefactory.runs.RunContracts.Stage;
 import dev.softwarefactory.runs.RunContracts.StageResult;
 import dev.softwarefactory.runs.RunContracts.WorkflowInput;
+import dev.softwarefactory.runs.RunContracts.QualityDecision;
+import dev.softwarefactory.runs.RunContracts.QualityDecisionResult;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.common.RetryOptions;
 import io.temporal.failure.ActivityFailure;
@@ -15,6 +17,7 @@ import java.util.List;
 public class GenerationWorkflowImpl implements GenerationWorkflow {
     private GenerationActivities activities;
     private final List<Stage> completed = new ArrayList<>();
+    private final QualityDecisionEvaluator qualityDecisions = new QualityDecisionEvaluator();
     private java.util.UUID runId;
     private String status = "QUEUED";
     private Stage currentStage;
@@ -41,18 +44,16 @@ public class GenerationWorkflowImpl implements GenerationWorkflow {
             for (int attempt = 1; attempt <= input.maxRepairs() + 1; attempt++) {
                 repairAttempts = attempt - 1;
                 StageResult result = execute(Stage.QUALITY, attempt);
-                if (result.passed()) {
-                    status = "COMPLETED";
-                    activities.finishRun(runId);
-                    return;
+                QualityDecisionResult decision = qualityDecisions.evaluate(result, repairAttempts, input.maxRepairs());
+                activities.recordQualityDecision(runId, attempt, decision);
+                if (decision.decision() == QualityDecision.ACCEPTED) {
+                    status = "COMPLETED"; activities.finishRun(runId); return;
                 }
-                if (attempt > input.maxRepairs()) {
-                    throw ApplicationFailure.newNonRetryableFailure("Quality repair limit reached: " + safe(result.summary()), "QualityRepairLimit");
-                }
-                Stage repairStage = ownerStage(result.owner());
-                if (repairStage == null) {
-                    throw ApplicationFailure.newNonRetryableFailure("Quality check failed without an assigned developer owner.", "UnassignedQualityFailure");
-                }
+                if (decision.decision() == QualityDecision.REPAIR_LIMIT_REACHED)
+                    throw ApplicationFailure.newNonRetryableFailure(decision.reason() + " " + safe(result.summary()), "QualityRepairLimit");
+                if (decision.decision() == QualityDecision.REVIEW_REQUIRED)
+                    throw ApplicationFailure.newNonRetryableFailure(decision.reason() + " " + safe(result.summary()), "UnassignedQualityFailure");
+                Stage repairStage = ownerStage(decision.owner());
                 activities.recordRepair(runId, attempt, repairStage.name(), "RUNNING", result.failedCriterion(), result.summary(), null);
                 try {
                     StageResult repair = execute(repairStage, attempt + 1,
