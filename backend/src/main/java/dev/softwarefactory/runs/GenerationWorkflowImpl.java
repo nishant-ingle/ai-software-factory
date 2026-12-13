@@ -32,8 +32,8 @@ public class GenerationWorkflowImpl implements GenerationWorkflow {
                         .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(input.activityMaxAttempts()).build())
                         .build());
         status = "RUNNING";
-        activities.startRun(runId);
         try {
+            activities.startRun(runId);
             for (Stage stage : List.of(Stage.PLAN, Stage.TEST_AUTHORING, Stage.BACKEND, Stage.FRONTEND)) {
                 if (stage == Stage.BACKEND) {
                     int workspaceSetupVersion = Workflow.getVersion("e3b-workspace-setup", Workflow.DEFAULT_VERSION, 1);

@@ -80,6 +80,30 @@ class GenerationWorkflowTest {
     }
 
     @Test
+    void startRunActivityFailureIsRecordedAsTerminalFailure() {
+        TestWorkflowEnvironment env=TestWorkflowEnvironment.newInstance();
+        try {
+            RecordingActivities activities=new RecordingActivities();
+            activities.failStartRun=true;
+            Worker worker=env.newWorker(QUEUE);
+            worker.registerWorkflowImplementationTypes(GenerationWorkflowImpl.class);
+            worker.registerActivitiesImplementations(activities);
+            env.start();
+            GenerationWorkflow workflow=env.getWorkflowClient().newWorkflowStub(GenerationWorkflow.class,
+                    WorkflowOptions.newBuilder().setTaskQueue(QUEUE).setWorkflowId("test-start-run-failure").build());
+
+            assertThrows(RuntimeException.class, () -> workflow.run(new WorkflowInput(UUID.randomUUID(), UUID.randomUUID(), 1, 2, 1)));
+
+            assertEquals("FAILED", workflow.progress().status());
+            assertTrue(activities.failureSummary.contains("run initialization failed"));
+            assertEquals(null, activities.failedAt, "Initialization fails before a stage is active.");
+            assertTrue(activities.executed.isEmpty());
+        } finally {
+            env.close();
+        }
+    }
+
+    @Test
     void nonRetryableMissingStageHandlerHasAnActionableFailureSummary() {
         TestWorkflowEnvironment env=TestWorkflowEnvironment.newInstance();
         try {
@@ -227,6 +251,7 @@ class GenerationWorkflowTest {
         int qualityCalls;
         int backendRepairCalls;
         boolean failPlanAlways;
+        boolean failStartRun;
         String failPlanMessage;
         boolean failQualityAlways;
         boolean repairContextSeen;
@@ -237,7 +262,9 @@ class GenerationWorkflowTest {
         String qualityOwner="BACKEND";
         Stage failedAt;
 
-        @Override public void startRun(UUID runId) {}
+        @Override public void startRun(UUID runId) {
+            if (failStartRun) throw ApplicationFailure.newNonRetryableFailure("run initialization failed", "RunStartFailure");
+        }
         @Override public void startStage(UUID runId, Stage stage, int attempt) {}
         @Override public StageResult executeStage(UUID runId, Stage stage, int attempt, StageResult repairContext) {
             executed.add(stage);
