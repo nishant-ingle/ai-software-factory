@@ -40,11 +40,13 @@ After all E3B stories are implemented and their acceptance criteria pass, create
 
 **Story:** As a user, I get React screens for the planned CRUD workflows.
 
-**Prerequisites:** E2B-S1, E3A-S1, E3B-S1, and E3B-S2. **Features:** Frontend agent; list/create/edit/delete flows; API client based on contract; loading/error/empty states. **Steps:** Consume validated plan, shared OpenAPI contract, and prewritten frontend tests → invoke frontend agent in assigned paths → validate changed paths → save result.
+**Implementation walkthrough:** [E3B-S3 journey](./E3B-S3-journey.md).
 
-**Acceptance criteria:** Screens cover planned CRUD operations; frontend uses shared API contract; loading, empty, validation, and error states exist; agent reports changed files and build status.
+**Prerequisites:** E2B-S1, E3A-S1, E3B-S1, and E3B-S2. **Features:** Frontend agent for the planned page shell; factory-owned CRUD workspace and API client generated from the shared contract; loading/error/empty/validation states; persisted source hashes and build result. **Steps:** Verify the validated plan, shared OpenAPI contract, successful backend manifest, and unchanged E3A frontend tests → derive the API client and CRUD workspace from the plan and contract → invoke frontend agent for the app shell and planned page presentation → validate source paths, page coverage, factory-owned files, and credential guards → run frontend tests and production build with bounded repair → save the source manifest, build log, and changed-file summary.
 
-**Unit/integration tests:** Component/form tests; API client mapping; frontend build; agent path-boundary test.
+**Acceptance criteria:** Screens cover every planned page and supported CRUD operation; the frontend API client permits only method/path pairs from the shared OpenAPI contract; collection and detail reads, create, update, and confirmed delete work through the generated UI; loading, empty, inline/server validation, and recoverable request-error states exist; forms use accessible labels and responsive layout; E3A-authored frontend tests remain byte-for-byte unchanged; model output stays within assigned production source paths and contains no embedded secrets; dependency install, Vitest, and Vite production build run with a bounded repair attempt; the stage reports changed paths and build status.
+
+**Unit/integration tests:** Contract-derived API client mapping; CRUD scaffold and page-shell composition; component tests for list/detail/create/update/delete, validation and request recovery; unchanged test hashes; source-path and secret rejection; cached response and repair behavior; npm install, Vitest, and Vite build.
 
 **UI/UX:** Responsive layout; accessible labels and keyboard interaction; destructive actions have a clear confirmation; forms display validation beside fields.
 

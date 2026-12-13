@@ -20,6 +20,10 @@ factory:
     max-build-repairs: ${FACTORY_BACKEND_MAX_BUILD_REPAIRS:1}
     build-timeout: ${FACTORY_BACKEND_BUILD_TIMEOUT:PT5M}
     maven-executable: ${FACTORY_MAVEN_EXECUTABLE:mvn}
+  frontend:
+    max-build-repairs: ${FACTORY_FRONTEND_MAX_BUILD_REPAIRS:1}
+    command-timeout: ${FACTORY_FRONTEND_COMMAND_TIMEOUT:PT5M}
+    npm-executable: ${FACTORY_NPM_EXECUTABLE:npm}
   llm:
     provider: ${LLM_PROVIDER:ollama}
     model: ${LLM_MODEL:llama3.2:3b}

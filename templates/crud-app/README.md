@@ -21,6 +21,8 @@ npm run build
 npm run dev
 ```
 
+Generated screens use the shared API contract through `frontend/src/api.js`. In local development, Vite proxies `/api` requests to the Spring Boot server at `http://127.0.0.1:8080`; set `VITE_API_BASE_URL` when deploying the frontend and backend on separate origins.
+
 ## End-to-end tests
 
 Run these commands from the project root:

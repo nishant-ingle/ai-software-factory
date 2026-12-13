@@ -41,13 +41,13 @@ class WorkspaceSetupStageHandlerTest {
 
         assertEquals(Stage.WORKSPACE_SETUP, handler.stage());
         assertTrue(result.passed());
-        assertTrue(result.summary().contains("1.0.0"));
+        assertTrue(result.summary().contains("1.0.1"));
         assertTrue(result.summary().contains("Preserved and verified 1 E3A test files"));
         assertTrue(Files.isRegularFile(workspace.resolve("backend/pom.xml")));
         assertTrue(Files.isRegularFile(workspace.resolve("frontend/package-lock.json")));
         assertTrue(Files.isRegularFile(workspace.resolve("frontend/vite.config.js")));
         assertTrue(Files.isRegularFile(workspace.resolve("playwright.config.js")));
-        assertEquals("1.0.0", metadata.path("templateVersion").asText());
+        assertEquals("1.0.1", metadata.path("templateVersion").asText());
         assertEquals(runId.toString(), metadata.path("runId").asText());
         assertEquals(64, metadata.path("templateChecksum").asText().length());
         assertEquals(1, metadata.path("preservedTests").size());
