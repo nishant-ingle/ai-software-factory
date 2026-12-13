@@ -1,10 +1,15 @@
 package dev.softwarefactory.runs;
 
 import dev.softwarefactory.runs.RunContracts.WorkflowInput;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,12 +21,21 @@ public class RunService {
     private final JdbcTemplate db;
     private final RunWriteService writes;
     private final GenerationWorkflowStarter starter;
+    private final RunWorkspaceService workspaces;
+    private final ObjectMapper json;
     private final int activityMaxAttempts, maxRepairs;
 
     public RunService(JdbcTemplate db, RunWriteService writes, GenerationWorkflowStarter starter,
             @Value("${factory.temporal.activity-max-attempts:2}") int activityMaxAttempts,
             @Value("${factory.temporal.max-repairs:2}") int maxRepairs) {
-        this.db=db; this.writes=writes; this.starter=starter;
+        this(db, writes, starter, new RunWorkspaceService("./output-projects"), new ObjectMapper(), activityMaxAttempts, maxRepairs);
+    }
+
+    @Autowired
+    public RunService(JdbcTemplate db, RunWriteService writes, GenerationWorkflowStarter starter, RunWorkspaceService workspaces, ObjectMapper json,
+            @Value("${factory.temporal.activity-max-attempts:2}") int activityMaxAttempts,
+            @Value("${factory.temporal.max-repairs:2}") int maxRepairs) {
+        this.db=db; this.writes=writes; this.starter=starter; this.workspaces=workspaces; this.json=json;
         this.activityMaxAttempts=activityMaxAttempts; this.maxRepairs=maxRepairs;
     }
 
@@ -69,6 +83,17 @@ public class RunService {
         List<Map<String,Object>> rows = db.queryForList("SELECT id AS \"id\",session_id AS \"session_id\",version AS \"version\",workflow_id AS \"workflow_id\",status AS \"status\",current_stage AS \"current_stage\",error_summary AS \"error_summary\",created_at AS \"created_at\",updated_at AS \"updated_at\" FROM generation_run WHERE id=?", id.toString());
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Generation run not found.");
         List<Map<String,Object>> stages = db.queryForList("SELECT stage AS \"stage\",attempt AS \"attempt\",status AS \"status\",started_at AS \"started_at\",completed_at AS \"completed_at\",error_summary AS \"error_summary\" FROM generation_stage WHERE run_id=? ORDER BY CASE stage WHEN 'PLAN' THEN 1 WHEN 'TEST_AUTHORING' THEN 2 WHEN 'WORKSPACE_SETUP' THEN 3 WHEN 'BACKEND' THEN 4 WHEN 'FRONTEND' THEN 5 WHEN 'QUALITY' THEN 6 END,attempt", id.toString());
-        return Map.of("run", rows.get(0), "stages", stages);
+        return Map.of("run", rows.get(0), "stages", stages, "qualityChecks", qualityChecks(id));
+    }
+
+    private List<Map<String,Object>> qualityChecks(UUID id) {
+        try {
+            Path root = workspaces.workspaceFor(id);
+            Path report = root.resolve(".factory/quality-checks.json").normalize();
+            if (!report.startsWith(root) || Files.isSymbolicLink(report) || !Files.isRegularFile(report)) return List.of();
+            return json.readValue(report.toFile(), new TypeReference<>() {});
+        } catch (Exception ignored) {
+            return List.of();
+        }
     }
 }

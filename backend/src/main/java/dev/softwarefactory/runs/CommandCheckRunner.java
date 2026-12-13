@@ -20,7 +20,13 @@ public class CommandCheckRunner {
             process = new ProcessBuilder("sh", "-lc", command).directory(directory.toFile()).redirectErrorStream(true).start();
             Process running = process;
             java.util.concurrent.CompletableFuture<byte[]> output = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-                try { return running.getInputStream().readNBytes(MAX_LOG_CHARS * 4); }
+                try (var stream = running.getInputStream(); var captured = new java.io.ByteArrayOutputStream()) {
+                    byte[] buffer = new byte[8192]; int read;
+                    while ((read = stream.read(buffer)) >= 0) {
+                        if (captured.size() < MAX_LOG_CHARS * 4) captured.write(buffer, 0, Math.min(read, MAX_LOG_CHARS * 4 - captured.size()));
+                    }
+                    return captured.toByteArray();
+                }
                 catch (IOException error) { return ("Could not read check output: " + error.getMessage()).getBytes(StandardCharsets.UTF_8); }
             });
             boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -34,16 +40,16 @@ public class CommandCheckRunner {
             if (truncated) log = log.substring(0, MAX_LOG_CHARS) + "\n[output truncated]";
             int exit = finished ? process.exitValue() : -1;
             CheckStatus status = !finished ? CheckStatus.FAIL : exit == 0 ? CheckStatus.PASS : CheckStatus.FAIL;
-            return new CheckResult(name, command, status, exit, Duration.ofNanos(System.nanoTime() - start).toMillis(), log, truncated,
+            return new CheckResult(name, "QUALITY", command, status, exit, Duration.ofNanos(System.nanoTime() - start).toMillis(), log, truncated,
                     !finished ? "Check timed out after " + timeout : exit == 0 ? "Check passed" : "Command exited with code " + exit);
         } catch (Exception error) {
             if (process != null) process.destroyForcibly();
-            return new CheckResult(name, command, CheckStatus.NOT_RUN, -1, Duration.ofNanos(System.nanoTime() - start).toMillis(),
+            return new CheckResult(name, "QUALITY", command, CheckStatus.NOT_RUN, -1, Duration.ofNanos(System.nanoTime() - start).toMillis(),
                     "", false, "Could not run command: " + error.getMessage());
         }
     }
 
     public enum CheckStatus { PASS, FAIL, NOT_RUN }
-    public record CheckResult(String name, String command, CheckStatus status, int exitCode, long durationMillis,
+    public record CheckResult(String name, String stage, String command, CheckStatus status, int exitCode, long durationMillis,
             String log, boolean truncated, String summary) {}
 }

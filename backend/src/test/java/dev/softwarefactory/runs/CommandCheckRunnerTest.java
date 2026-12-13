@@ -26,4 +26,11 @@ class CommandCheckRunnerTest {
         var missing = new CommandCheckRunner(Duration.ofSeconds(1)).run("missing", "", dir.resolve("missing"));
         assertEquals(CommandCheckRunner.CheckStatus.NOT_RUN, missing.status());
     }
+
+    @Test void drainsLargeProcessOutputWithoutRetainingUnboundedLogs() throws Exception {
+        var result = new CommandCheckRunner(Duration.ofSeconds(5)).run("large", "yes x | head -c 1000000", Files.createTempDirectory("factory-check"));
+        assertEquals(CommandCheckRunner.CheckStatus.PASS, result.status());
+        assertTrue(result.truncated());
+        assertTrue(result.log().length() < 33_000);
+    }
 }

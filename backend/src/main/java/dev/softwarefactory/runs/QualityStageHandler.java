@@ -31,6 +31,8 @@ public class QualityStageHandler implements GenerationStageHandler {
         check(workspace, "backend", "mvn -B test", Path.of("backend"), checks);
         check(workspace, "frontend", "npm run test:run", Path.of("frontend"), checks);
         try {
+            Path factoryDirectory = workspace.resolve(".factory").normalize();
+            if (!factoryDirectory.startsWith(workspace.normalize()) || Files.isSymbolicLink(factoryDirectory)) throw new IOException("unsafe evidence directory");
             Path report = workspace.resolve(".factory/quality-checks.json").normalize();
             if (!report.startsWith(workspace.normalize())) throw new IOException("invalid report path");
             Files.createDirectories(report.getParent());
@@ -50,7 +52,7 @@ public class QualityStageHandler implements GenerationStageHandler {
     private void check(Path root, String name, String command, Path relative, List<CommandCheckRunner.CheckResult> results) {
         Path directory = root.resolve(relative).normalize();
         if (!directory.startsWith(root.normalize()) || !Files.isDirectory(directory)) {
-            results.add(new CommandCheckRunner.CheckResult(name, command, CommandCheckRunner.CheckStatus.NOT_RUN, -1, 0, "", false,
+            results.add(new CommandCheckRunner.CheckResult(name, "QUALITY", command, CommandCheckRunner.CheckStatus.NOT_RUN, -1, 0, "", false,
                     "Required project directory is missing: " + relative));
         } else results.add(runner.run(name, command, directory));
     }

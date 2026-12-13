@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import com.zaxxer.hikari.HikariDataSource;
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Map;
@@ -20,24 +21,31 @@ class RunServiceTest {
     @TempDir Path temporaryDirectory;
 
     @Test
-    void keepsStartFailuresQueuedAndRetriesTheSameRunIdempotently() {
+    void keepsStartFailuresQueuedAndRetriesTheSameRunIdempotently() throws Exception {
         try (HikariDataSource dataSource = database()) {
             JdbcTemplate db = new JdbcTemplate(dataSource);
             new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(dataSource);
             UUID sessionId = UUID.randomUUID();
             seedConfirmedSnapshot(db, sessionId);
             RunWriteService writes = new RunWriteService(db);
+            RunWorkspaceService workspaceService = new RunWorkspaceService(temporaryDirectory.resolve("workspaces").toString());
             RunService unavailable = new RunService(db, writes,
-                    (workflowId, input) -> { throw new IllegalStateException("Temporal is offline"); }, 2, 2);
+                    (workflowId, input) -> { throw new IllegalStateException("Temporal is offline"); }, workspaceService, new com.fasterxml.jackson.databind.ObjectMapper(), 2, 2);
 
             Map<String, Object> first = unavailable.submit(sessionId, 1);
             Map<?, ?> firstRun = (Map<?, ?>) first.get("run");
             assertEquals("QUEUED", firstRun.get("status"));
             assertEquals("Temporal is unavailable; this run remains queued and will be retried.", firstRun.get("error_summary"));
             assertEquals(6, ((java.util.List<?>) first.get("stages")).size());
+            assertEquals(java.util.List.of(), first.get("qualityChecks"), "not-yet-written evidence must not appear as passed checks");
+            Path evidence = workspaceService.workspaceFor(UUID.fromString((String) firstRun.get("id"))).resolve(".factory/quality-checks.json");
+            Files.createDirectories(evidence.getParent());
+            Files.writeString(evidence, "[{\"name\":\"backend\",\"status\":\"FAIL\",\"stage\":\"QUALITY\",\"command\":\"mvn -B test\",\"log\":\"failure\"}]");
+            java.util.List<?> attached = (java.util.List<?>) unavailable.get(UUID.fromString((String) firstRun.get("id"))).get("qualityChecks");
+            assertEquals("FAIL", ((Map<?, ?>) attached.get(0)).get("status"));
 
             AtomicInteger starts = new AtomicInteger();
-            RunService recovered = new RunService(db, writes, (workflowId, input) -> starts.incrementAndGet(), 2, 2);
+            RunService recovered = new RunService(db, writes, (workflowId, input) -> starts.incrementAndGet(), workspaceService, new com.fasterxml.jackson.databind.ObjectMapper(), 2, 2);
             Map<?, ?> retriedRun = (Map<?, ?>) recovered.submit(sessionId, 1).get("run");
             assertEquals(firstRun.get("id"), retriedRun.get("id"));
             assertEquals(1, starts.get());
