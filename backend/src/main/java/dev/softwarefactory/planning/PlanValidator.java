@@ -23,6 +23,9 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class PlanValidator {
+    private static final Set<String> CRUD_OPERATIONS = Set.of("list", "get", "create", "update", "delete");
+    private static final Pattern API_SEGMENT = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._~-]*");
+    private static final Pattern API_PARAMETER = Pattern.compile("\\{[A-Za-z][A-Za-z0-9_]*}");
     private static final Pattern UNSUPPORTED_PATTERN = Pattern.compile(
             "(?i)\\b(payment|payments|checkout|stripe|paypal|subscription|oauth|single sign-on|sso|login|sign in|role-based|permissions?|websocket|real[- ]time|file uploads?|send (?:email|sms)|email notifications?|push notifications?|third-party integration|external integration|background jobs?|scheduled jobs?|multi-tenant|mobile app(?:lication)?)\\b");
 
@@ -98,14 +101,15 @@ public class PlanValidator {
 
         List<ApiOperation> operations = requiredList(plan.apiOperations(), "apiOperations");
         Set<String> operationRefs = new HashSet<>();
+        Map<String, Map<String, String>> crudPaths = new HashMap<>();
         for (ApiOperation operation : operations) {
             require(operation != null && nonblank(operation.operation()) && nonblank(operation.method())
                     && nonblank(operation.path()) && nonblank(operation.description()),
                     "Every API operation needs an operation, method, path, and description.");
             String method = operation.method().toUpperCase(Locale.ROOT);
-            require(Set.of("GET", "POST", "PUT", "PATCH", "DELETE").contains(method),
+            require(Set.of("GET", "POST", "PUT", "DELETE").contains(method),
                     "API operation '" + operation.operation() + "' uses unsupported HTTP method '" + operation.method() + "'.");
-            require(operation.path().startsWith("/api/"), "API operation paths must start with /api/.");
+            validateApiPath(operation.path());
             require(nonblank(operation.entity()), "API operation '" + operation.operation() + "' must name its entity.");
             require(entityByName.containsKey(canonical(operation.entity())),
                     "API operation '" + operation.operation() + "' references unconfirmed entity '" + operation.entity() + "'.");
@@ -115,6 +119,11 @@ public class PlanValidator {
             require(!operation.sourceRequirementIds().isEmpty(), "API operation '" + operation.operation() + "' must trace to a confirmed requirement.");
             validateCriterionRefs(operation.acceptanceCriterionIds(), criterionById.keySet(), "API operation '" + operation.operation() + "'");
             operationRefs.addAll(operation.sourceRequirementIds());
+            String kind = crudOperationKind(operation);
+            require(kind != null, "API operation '" + operation.operation() + "' is outside the supported CRUD route shape.");
+            Map<String, String> entityPaths = crudPaths.computeIfAbsent(canonical(operation.entity()), ignored -> new HashMap<>());
+            require(entityPaths.putIfAbsent(kind, operation.path()) == null,
+                    "Entity '" + operation.entity() + "' has more than one " + kind + " API operation.");
         }
 
         List<Page> pages = requiredList(plan.pages(), "pages");
@@ -178,7 +187,54 @@ public class PlanValidator {
             validateRefs(dependency.sourceRequirementIds(), expectedSources, "plan dependency '" + dependency.description() + "'");
             require(!dependency.sourceRequirementIds().isEmpty(), "Every plan dependency must cite a confirmed requirement.");
         }
+        validateCrudPaths(plannedEntities, crudPaths);
         return plan;
+    }
+
+    private void validateApiPath(String path) {
+        require(path.startsWith("/api/") && !path.contains("\\") && !path.contains("?") && !path.contains("#")
+                        && !path.contains("%"), "API operation paths must be safe /api/ paths without query or fragment data.");
+        String[] segments = path.split("/", -1);
+        require(segments.length >= 3 && segments[0].isEmpty() && "api".equals(segments[1]),
+                "API operation paths must start with /api/ and contain a resource path.");
+        int parameterCount = 0;
+        for (int index = 2; index < segments.length; index++) {
+            String segment = segments[index];
+            boolean parameter = API_PARAMETER.matcher(segment).matches();
+            require((parameter || API_SEGMENT.matcher(segment).matches()) && !".".equals(segment) && !"..".equals(segment),
+                    "API operation path contains an invalid route segment.");
+            require(!parameter || index == segments.length - 1,
+                    "A CRUD path parameter must be the final route segment.");
+            if (parameter) parameterCount++;
+        }
+        require(parameterCount <= 1, "A CRUD item path can contain only one path parameter.");
+    }
+
+    private String crudOperationKind(ApiOperation operation) {
+        boolean itemPath = API_PARAMETER.matcher(operation.path().substring(operation.path().lastIndexOf('/') + 1)).matches();
+        return switch (operation.method().toUpperCase(Locale.ROOT)) {
+            case "GET" -> itemPath ? "get" : "list";
+            case "POST" -> itemPath ? null : "create";
+            case "PUT" -> itemPath ? "update" : null;
+            case "DELETE" -> itemPath ? "delete" : null;
+            default -> null;
+        };
+    }
+
+    private void validateCrudPaths(List<PlannedEntity> entities, Map<String, Map<String, String>> pathsByEntity) {
+        for (PlannedEntity entity : entities) {
+            Map<String, String> paths = pathsByEntity.getOrDefault(canonical(entity.name()), Map.of());
+            require(paths.keySet().equals(CRUD_OPERATIONS), "Entity '" + entity.name()
+                    + "' must define collection GET/POST and item GET/PUT/DELETE operations for the CRUD template.");
+            String collection = paths.get("list");
+            String item = paths.get("get");
+            require(collection.equals(paths.get("create")), "Entity '" + entity.name() + "' GET and POST must share one collection route.");
+            require(item.equals(paths.get("update")) && item.equals(paths.get("delete")),
+                    "Entity '" + entity.name() + "' GET, PUT, and DELETE must share one item route.");
+            String itemParameter = item.substring(item.lastIndexOf('/') + 1);
+            require(item.equals(collection + "/" + itemParameter), "Entity '" + entity.name()
+                    + "' item route must be the collection route followed by its identifier parameter.");
+        }
     }
 
     public boolean hasBlockingRequirements(ImplementationPlan plan) {

@@ -48,6 +48,14 @@ final class PlanningFixtures {
             pages.add(new Page(index == 0 ? "Book form" : "Library", "Book management screen",
                     List.of("screen:Library", "entity:Book", featureRef), List.of(id)));
         }
+        String readFeature = draft.features().size() > 1 ? draft.features().get(1) : draft.features().getFirst();
+        String readCriterion = draft.features().size() > 1 ? "AC-2" : "AC-1";
+        operations.add(new ApiOperation("Book", "Read a book", "GET", "/api/books/{bookId}", "Read a book",
+                List.of("entity:Book", "feature:" + readFeature), List.of(readCriterion)));
+        operations.add(new ApiOperation("Book", "Update a book", "PUT", "/api/books/{bookId}", "Update a book",
+                List.of("entity:Book", "feature:" + draft.features().getFirst()), List.of("AC-1")));
+        operations.add(new ApiOperation("Book", "Delete a book", "DELETE", "/api/books/{bookId}", "Delete a book",
+                List.of("entity:Book", "feature:" + draft.features().getFirst()), List.of("AC-1")));
         List<PlanAssumption> assumptions = draft.assumptions().stream()
                 .map(item -> new PlanAssumption(item, List.of("assumption:" + item))).toList();
         return new ImplementationPlan("1.0", draft.appName(), draft.purpose(), allSources,

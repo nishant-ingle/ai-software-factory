@@ -27,7 +27,7 @@ class IntegrationCheckRunnerTest {
         Files.createSymbolicLink(frontend.resolve("node_modules"), Path.of("../frontend/node_modules").toAbsolutePath().normalize());
         Files.createDirectories(workspace.resolve(".factory"));
         Files.writeString(workspace.resolve(".factory/api-contract.json"), """
-                {"openapi":"3.0.3","paths":{"/api/books":{"get":{},"post":{"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/BookInput"}}}}}},"/api/books/{id}":{"get":{},"put":{},"delete":{}}},"components":{"schemas":{"BookInput":{"type":"object","properties":{"title":{"type":"string"}}}}}}
+                {"openapi":"3.0.3","paths":{"/api/books":{"get":{},"post":{"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/BookInput"}}}}}},"/api/books/{bookId}":{"get":{},"put":{},"delete":{}}},"components":{"schemas":{"BookInput":{"type":"object","properties":{"title":{"type":"string"}}}}}}
                 """);
         var objectMapper = new ObjectMapper();
         Files.writeString(frontend.resolve("src/api.js"), new dev.softwarefactory.frontend.FrontendApiClientWriter(objectMapper)
@@ -45,9 +45,9 @@ class IntegrationCheckRunnerTest {
                   private final AtomicLong ids = new AtomicLong();
                   @GetMapping List<Book> all(){ return rows.values().stream().toList(); }
                   @PostMapping @ResponseStatus(HttpStatus.CREATED) Book add(@RequestBody BookInput input){ long id=ids.incrementAndGet(); Book b=new Book(id,input.title());rows.put(id,b);return b; }
-                  @GetMapping("/{id}") Book one(@PathVariable long id){return get(id);}
-                  @PutMapping("/{id}") Book edit(@PathVariable long id,@RequestBody BookInput input){get(id);Book b=new Book(id,input.title());rows.put(id,b);return b;}
-                  @DeleteMapping("/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) void remove(@PathVariable long id){if(rows.remove(id)==null)throw new ResponseStatusException(HttpStatus.NOT_FOUND);}
+                  @GetMapping("/{bookId}") Book one(@PathVariable("bookId") long bookId){return get(bookId);}
+                  @PutMapping("/{bookId}") Book edit(@PathVariable("bookId") long bookId,@RequestBody BookInput input){get(bookId);Book b=new Book(bookId,input.title());rows.put(bookId,b);return b;}
+                  @DeleteMapping("/{bookId}") @ResponseStatus(HttpStatus.NO_CONTENT) void remove(@PathVariable("bookId") long bookId){if(rows.remove(bookId)==null)throw new ResponseStatusException(HttpStatus.NOT_FOUND);}
                   private Book get(long id){Book b=rows.get(id);if(b==null)throw new ResponseStatusException(HttpStatus.NOT_FOUND);return b;}
                   record Book(long id,String title){} record BookInput(String title){}
                 }

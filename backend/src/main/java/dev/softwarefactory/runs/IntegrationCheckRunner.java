@@ -16,9 +16,12 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Starts the generated app pair locally and exercises one contract-derived CRUD path. */
 public class IntegrationCheckRunner {
+    private static final Pattern ITEM_ROUTE = Pattern.compile("^(.+)/\\{([^{}]+)}$");
     private final ObjectMapper json;
     private final Duration timeout;
 
@@ -75,11 +78,16 @@ public class IntegrationCheckRunner {
         if (!"3.0.3".equals(contract.path("openapi").asText()) || !paths.isObject()) throw new IOException("Shared OpenAPI contract is invalid.");
         for (var path : paths.properties()) {
             JsonNode ops = path.getValue();
-            if (ops.has("post") && ops.has("get") && !path.getKey().contains("{")) {
-                String item = path.getKey() + "/{id}";
-                JsonNode itemOps = paths.path(item);
-                if (itemOps.has("get") && itemOps.has("put") && itemOps.has("delete"))
-                    return new Operations(path.getKey(), item, ops.path("post").path("requestBody").path("content").path("application/json").path("schema").path("$ref").asText());
+            if (ops.has("post") && ops.has("get")) {
+                for (var itemPath : paths.properties()) {
+                    Matcher route = ITEM_ROUTE.matcher(itemPath.getKey());
+                    if (route.matches() && route.group(1).equals(path.getKey())) {
+                        JsonNode itemOps = itemPath.getValue();
+                        if (itemOps.has("get") && itemOps.has("put") && itemOps.has("delete"))
+                            return new Operations(path.getKey(), itemPath.getKey(), route.group(2),
+                                    ops.path("post").path("requestBody").path("content").path("application/json").path("schema").path("$ref").asText());
+                    }
+                }
             }
         }
         throw new IOException("API contract has no complete collection and item CRUD route set.");
@@ -133,7 +141,7 @@ public class IntegrationCheckRunner {
                 if (JSON.stringify(api.API_OPERATIONS.map(x => x.method + ' ' + x.path).sort()) !== JSON.stringify(ops)) throw new Error('Frontend API client manifest differs from OpenAPI.');
                 const created = await call('POST', collection, {body});
                 if (!created?.id) throw new Error('create did not return id');
-                const itemParams = {pathParams: {id: created.id}};
+                const itemParams = {pathParams: {[process.env.FACTORY_QUALITY_ID_PARAMETER]: created.id}};
                 await call('GET', collection); await call('GET', itemTemplate, itemParams); await call('PUT', itemTemplate, {...itemParams, body: updated}); await call('DELETE', itemTemplate, itemParams);
                 try { await call('GET', itemTemplate, itemParams); throw new Error('deleted resource remained readable'); }
                 catch (error) { if (error.status !== 404) throw error; }
@@ -147,6 +155,7 @@ public class IntegrationCheckRunner {
         ProcessBuilder builder = new ProcessBuilder("node", smoke.toString()).directory(root.resolve(".factory").toFile()).redirectErrorStream(true);
         builder.environment().put("FACTORY_QUALITY_OPERATIONS", json.writeValueAsString(clientOperations));
         builder.environment().put("FACTORY_QUALITY_CASE", json.writeValueAsString(List.of(ops.collection, ops.item, payload, updated)));
+        builder.environment().put("FACTORY_QUALITY_ID_PARAMETER", ops.idParameter);
         Process process = builder.start();
         CompletableFutureCapture capture = new CompletableFutureCapture(process);
         boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -209,5 +218,5 @@ public class IntegrationCheckRunner {
                 Duration.ofNanos(System.nanoTime() - start).toMillis(), detail, detail.length() > 32_000,
                 status == CommandCheckRunner.CheckStatus.PASS ? "Backend/frontend integration CRUD smoke passed" : detail.substring(0, Math.min(500, detail.length())));
     }
-    private record Operations(String collection, String item, String schemaRef) {}
+    private record Operations(String collection, String item, String idParameter, String schemaRef) {}
 }

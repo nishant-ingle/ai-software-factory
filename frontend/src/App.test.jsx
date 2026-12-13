@@ -117,6 +117,23 @@ describe('final review and generation submission',()=>{
     expect(await screen.findByRole('region',{name:'Generation run'})).toHaveTextContent('run-123');
     expect(global.fetch.mock.calls.filter(([url,options])=>String(url).includes('/api/runs')&&options?.method==='POST')).toHaveLength(2);
   });
+
+  it('clears the previous run when creating a requirements revision',async()=>{
+    localStorage.setItem('factory-session','session-1');localStorage.setItem('factory-run','run-123');
+    const revision={...readyPayload(),session:{...readyPayload().session,id:'session-2'}};
+    global.fetch.mockImplementation((url,options={})=>{
+      if(String(url).includes('/api/runs/'))return Promise.resolve(response(runDetails('COMPLETED',null)));
+      if(String(url).endsWith('/revisions'))return Promise.resolve(response(revision));
+      return Promise.resolve(response(readyPayload('CONFIRMED')));
+    });
+    const user=userEvent.setup();render(<App/>);
+    expect(await screen.findByRole('region',{name:'Generation run'})).toHaveTextContent('run-123');
+    await user.click(screen.getByRole('button',{name:'Create a revision'}));
+    expect(await screen.findByText('Draft',{selector:'span.status'})).toBeInTheDocument();
+    expect(screen.queryByRole('region',{name:'Generation run'})).not.toBeInTheDocument();
+    expect(localStorage.getItem('factory-session')).toBe('session-2');
+    expect(localStorage.getItem('factory-run')).toBeNull();
+  });
 });
 
 

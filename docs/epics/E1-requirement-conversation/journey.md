@@ -2,6 +2,8 @@
 
 This walkthrough follows one person from the first rough app idea to a requirements version the factory can safely hand to E2A orchestration. E1 leaves the person in control: the gatherer can ask and organize, but only an explicit confirmation saves a snapshot for generation.
 
+## End-to-end walkthrough
+
 ## The first sentence becomes a saved conversation
 
 The user opens the factory and sees one clear invitation: describe the app in their own words. They enter a prompt such as, “I want a small app to keep track of the books I’ve read,” and start the conversation. The React screen keeps the prompt in the composer while the request is in flight. If the API or model call fails, it displays an error and leaves the text available to retry.
@@ -44,8 +46,38 @@ E1 owns the requirements boundary: it validates the explicit confirmation and wr
 
 Relevant implementation: confirmation, snapshot, submission, and revision routes in [RequirementsController.java](../../../backend/src/main/java/dev/softwarefactory/requirements/RequirementsController.java); tables in [schema.sql](../../../backend/src/main/resources/schema.sql); confirmation and revision UI in [App.jsx](../../../frontend/src/App.jsx).
 
+## Story-by-story implementation
+
+### E1-S1 — Start and resume a requirements conversation
+
+`POST /api/requirements` creates a draft conversation only after the gatherer returns a valid opening response. The UI persists the session ID and reloads the transcript and draft through `GET /api/requirements/{id}`. The relevant persistence and screen paths are [RequirementWriteService.java](../../../backend/src/main/java/dev/softwarefactory/requirements/RequirementWriteService.java), [schema.sql](../../../backend/src/main/resources/schema.sql), and [App.jsx](../../../frontend/src/App.jsx).
+
+### E1-S2 — Ask clarifying questions and maintain a structured draft
+
+Each user turn is combined with the prior transcript and draft before the gatherer is called. A successful response saves both sides of the turn and the updated version together; malformed output or a provider error leaves the previous valid draft intact. The model boundary is implemented in [RequirementGatherer.java](../../../backend/src/main/java/dev/softwarefactory/requirements/RequirementGatherer.java) and the turn is persisted through [RequirementWriteService.java](../../../backend/src/main/java/dev/softwarefactory/requirements/RequirementWriteService.java).
+
+### E1-S3 — Review and edit the requirements draft
+
+The review panel exposes the structured fields for direct correction. Draft updates merge only submitted fields and use the displayed version to reject stale edits, preserving information the user did not change. The API behavior is in [RequirementsController.java](../../../backend/src/main/java/dev/softwarefactory/requirements/RequirementsController.java); the editor is in [App.jsx](../../../frontend/src/App.jsx).
+
+### E1-S4 — Explicitly confirm and submit requirements
+
+Confirmation requires a current, complete draft with no open questions. One transaction locks the session, records the confirmed snapshot, and creates the unique submission consumed by E2A. A revision creates a new draft and does not mutate the confirmed version. The boundary and database records are in [RequirementsController.java](../../../backend/src/main/java/dev/softwarefactory/requirements/RequirementsController.java) and [schema.sql](../../../backend/src/main/resources/schema.sql); the confirmation and revision actions are in [App.jsx](../../../frontend/src/App.jsx).
+
+## Important implementation choices
+
+The model returns both conversational text and a complete structured draft, so a saved turn always has a response the user can read and a consistent summary to review. Draft versioning protects against a slow or stale browser update replacing newer conversation state. Confirmation writes the immutable snapshot and unique E2A submission atomically, making the confirmation action the durable boundary between requirement gathering and generation.
+
+## Failure and recovery paths
+
+If the model provider fails or returns an invalid draft, the API reports an error without saving a partial conversation turn; the browser retains the reply text for retry. A stale draft update or confirmation returns a conflict so the user can reload the current version. If the browser reloads while the API is unavailable, the saved session ID remains available for a later resume attempt. Repeating confirmation for the same version and resubmitting its run are idempotent. A confirmed session that needs edits can be continued through a separate revision draft.
+
 ## Verification trail
 
 The E1 backend tests exercise session creation and resume, blank-prompt validation, persisted chat turns and version increments, partial draft updates that preserve untouched fields, stale-version conflicts, unresolved-question blocking, confirmation idempotency, confirmation-version conflicts, and revision creation. The model adapter tests use stubbed HTTP responses to check the Ollama and OpenAI request shapes and reject malformed drafts. A file-backed H2 test closes and reopens the database, constructs a fresh controller, and verifies that the session and opening transcript remain available.
 
 The checks run during E1 completion were `mvn -o test -q` (10 tests passed) and `npm run build` (Vite production build succeeded). Provider calls in the adapter tests are mocked; those tests verify the request/response contract without making live model calls.
+
+## Handoff and limits
+
+E1 hands E2A a durable submission tied to an immutable requirements snapshot. E2A is responsible for starting and observing the Temporal run; planning, test authoring, app generation, quality checks, and project handoff belong to later epics. E1 does not validate whether every requested capability can be generated; E2B reports unsupported or blocking requirements during planning.

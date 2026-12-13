@@ -27,6 +27,38 @@ class PlanValidatorTest {
     }
 
     @Test
+    void rejectsPlansThatCannotRunThroughTheSupportedCrudTemplate() {
+        RequirementDraft draft = PlanningFixtures.requirements();
+        ImplementationPlan valid = PlanningFixtures.plan(draft);
+        ImplementationPlan missingDelete = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                valid.sourceRequirementIds(), valid.entities(), valid.apiOperations().subList(0, valid.apiOperations().size() - 1),
+                valid.pages(), valid.acceptanceCriteria(), valid.assumptions(), valid.unsupportedRequirements(),
+                valid.blockers(), valid.dependencies());
+        assertTrue(assertThrows(PlanningException.class, () -> validator.validate(draft, missingDelete))
+                .getMessage().contains("must define collection GET/POST and item GET/PUT/DELETE"));
+
+        List<ApiOperation> invalidRoute = new java.util.ArrayList<>(valid.apiOperations());
+        ApiOperation first = invalidRoute.getFirst();
+        invalidRoute.set(0, new ApiOperation(first.entity(), first.operation(), first.method(), "/api/books?limit=5",
+                first.description(), first.sourceRequirementIds(), first.acceptanceCriterionIds()));
+        ImplementationPlan queryInPath = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                valid.sourceRequirementIds(), valid.entities(), invalidRoute, valid.pages(), valid.acceptanceCriteria(),
+                valid.assumptions(), valid.unsupportedRequirements(), valid.blockers(), valid.dependencies());
+        assertTrue(assertThrows(PlanningException.class, () -> validator.validate(draft, queryInPath))
+                .getMessage().contains("without query or fragment data"));
+
+        List<ApiOperation> patchUpdate = new java.util.ArrayList<>(valid.apiOperations());
+        ApiOperation update = patchUpdate.get(3);
+        patchUpdate.set(3, new ApiOperation(update.entity(), update.operation(), "PATCH", update.path(),
+                update.description(), update.sourceRequirementIds(), update.acceptanceCriterionIds()));
+        ImplementationPlan patchRoute = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                valid.sourceRequirementIds(), valid.entities(), patchUpdate, valid.pages(), valid.acceptanceCriteria(),
+                valid.assumptions(), valid.unsupportedRequirements(), valid.blockers(), valid.dependencies());
+        assertTrue(assertThrows(PlanningException.class, () -> validator.validate(draft, patchRoute))
+                .getMessage().contains("uses unsupported HTTP method 'PATCH'"));
+    }
+
+    @Test
     void preservesConfirmedPurposeAndExactFieldNamesAndTypes() {
         RequirementDraft draft = PlanningFixtures.requirements();
         ImplementationPlan valid = PlanningFixtures.plan(draft);
