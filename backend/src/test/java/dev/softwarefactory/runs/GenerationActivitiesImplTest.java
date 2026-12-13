@@ -126,6 +126,31 @@ class GenerationActivitiesImplTest {
         }
     }
 
+    @Test
+    void persistsFailedRunStatusEvenWhenQualityReportCannotBeWritten() {
+        try (HikariDataSource dataSource = database()) {
+            new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(dataSource);
+            JdbcTemplate db = new JdbcTemplate(dataSource);
+            UUID runId = seedQueuedRun(db, UUID.randomUUID());
+            RunWorkspaceService workspaces = new RunWorkspaceService(temporaryDirectory.resolve("projects").toString());
+            GenerationActivitiesImpl activities = new GenerationActivitiesImpl(db, workspaces, List.of());
+            // A regular file at the workspace path prevents report creation.
+            Path workspace = workspaces.workspaceFor(runId);
+            try {
+                Files.delete(workspace);
+                Files.writeString(workspace, "not a directory");
+            } catch (Exception error) {
+                throw new AssertionError(error);
+            }
+
+            org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
+                    () -> activities.failRun(runId, Stage.QUALITY, "quality report unavailable"));
+            assertEquals("FAILED", db.queryForObject("SELECT status FROM generation_run WHERE id=?", String.class, runId.toString()));
+            assertEquals("QUALITY", db.queryForObject("SELECT current_stage FROM generation_run WHERE id=?", String.class, runId.toString()));
+            assertEquals("quality report unavailable", db.queryForObject("SELECT error_summary FROM generation_run WHERE id=?", String.class, runId.toString()));
+        }
+    }
+
     private HikariDataSource database() {
         HikariDataSource dataSource = new HikariDataSource();
         dataSource.setJdbcUrl("jdbc:h2:mem:activity_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");

@@ -30,7 +30,7 @@ public class CommandCheckRunner {
                 catch (IOException error) { return ("Could not read check output: " + error.getMessage()).getBytes(StandardCharsets.UTF_8); }
             });
             boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
-            if (!finished) { process.descendants().forEach(ProcessHandle::destroyForcibly); process.destroyForcibly(); }
+            if (!finished) terminate(process);
             process.waitFor(2, TimeUnit.SECONDS);
             byte[] outputBytes;
             try { outputBytes = output.get(2, TimeUnit.SECONDS); }
@@ -42,11 +42,27 @@ public class CommandCheckRunner {
             CheckStatus status = !finished ? CheckStatus.FAIL : exit == 0 ? CheckStatus.PASS : CheckStatus.FAIL;
             return new CheckResult(name, "QUALITY", command, status, exit, Duration.ofNanos(System.nanoTime() - start).toMillis(), log, truncated,
                     !finished ? "Check timed out after " + timeout : exit == 0 ? "Check passed" : "Command exited with code " + exit);
+        } catch (InterruptedException interrupted) {
+            if (process != null) terminate(process);
+            Thread.currentThread().interrupt();
+            CheckStatus status = process == null ? CheckStatus.NOT_RUN : CheckStatus.FAIL;
+            return new CheckResult(name, "QUALITY", command, status, -1, Duration.ofNanos(System.nanoTime() - start).toMillis(),
+                    "", false, process == null ? "Could not start command before interruption." : "Check was interrupted while running.");
         } catch (Exception error) {
-            if (process != null) process.destroyForcibly();
-            return new CheckResult(name, "QUALITY", command, CheckStatus.NOT_RUN, -1, Duration.ofNanos(System.nanoTime() - start).toMillis(),
-                    "", false, "Could not run command: " + error.getMessage());
+            if (process != null) terminate(process);
+            CheckStatus status = process == null ? CheckStatus.NOT_RUN : CheckStatus.FAIL;
+            return new CheckResult(name, "QUALITY", command, status, -1, Duration.ofNanos(System.nanoTime() - start).toMillis(),
+                    "", false, (process == null ? "Could not run command: " : "Command failed while running: ") + error.getMessage());
         }
+    }
+
+    private void terminate(Process process) {
+        try {
+            process.descendants().forEach(child -> {
+                try { child.destroyForcibly(); } catch (RuntimeException ignored) { }
+            });
+        } catch (RuntimeException ignored) { }
+        try { process.destroyForcibly(); } catch (RuntimeException ignored) { }
     }
 
     public enum CheckStatus { PASS, FAIL, NOT_RUN }

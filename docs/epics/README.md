@@ -25,8 +25,8 @@ Use links relative to the journey file for source files and artifacts. Keep the 
 | [E1 — Requirement conversation](E1-requirement-conversation/stories.md) | Gather, review, and explicitly confirm app requirements | None |
 | [E2A — Factory orchestration](E2A-factory-orchestration/stories.md) | Run and observe a durable generation workflow | E1 |
 | [E2B — Planning](E2B-planning/stories.md) | Turn confirmed requirements into a validated plan and API contract | E2A-S1 |
-| [E3B — CRUD app generation](E3B-crud-app-generation/stories.md) | Generate a consistent Spring Boot/React CRUD app against the plan, contract, and tests | E2B, E3A |
 | [E3A — Test authoring](E3A-test-authoring/stories.md) | Write acceptance tests from the validated plan and API contract before implementation | E2B-S1 |
+| [E3B — CRUD app generation](E3B-crud-app-generation/stories.md) | Generate a consistent Spring Boot/React CRUD app against the plan, contract, and tests | E2B, E3A |
 | [E4 — Quality checks](E4-quality-checks/stories.md) | Execute tests, report results, and route failures back to E3B agents | E3A; E3B implementation for execution |
 | [E5 — Dashboard and handoff](E5-dashboard-and-handoff/stories.md) | Provide the user-facing workflow and generated project handoff | E1, E2A, E4 |
 

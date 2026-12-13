@@ -91,9 +91,11 @@ public class GenerationActivitiesImpl implements GenerationActivities {
     }
 
     @Override public void failRun(UUID runId, Stage stage, String safeSummary) {
-        qualityReports.generate(runId, "FAILED", safe(safeSummary));
         db.update("UPDATE generation_run SET status='FAILED',current_stage=?,error_summary=?,updated_at=? WHERE id=?",
                 stage == null ? null : stage.name(), safe(safeSummary), Timestamp.from(Instant.now()), runId.toString());
+        // The run's terminal state must not depend on workspace availability. A report failure
+        // can be retried, but the dashboard should never leave a failed workflow looking active.
+        qualityReports.generate(runId, "FAILED", safe(safeSummary));
     }
 
     private String safe(String value) {
