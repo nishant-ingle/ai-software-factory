@@ -27,11 +27,13 @@ For Ollama, make sure Ollama is running and the configured model is available. F
 
 ## Start the factory
 
-Run these commands from the repository root in three separate terminals. Keep all three processes running while you use the factory.
+Run these commands in three separate terminals. They locate the repository root automatically, so they also work if your terminal is already inside `backend/` or `frontend/`. Keep all three processes running while you use the factory.
 
 ### Terminal 1: Temporal
 
 ```bash
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
 temporal server start-dev --db-filename temporal.db
 ```
 
@@ -50,9 +52,10 @@ Edit `.env.local` if you need to change the model provider. For OpenAI, set `LLM
 Then start the API:
 
 ```bash
-cd backend
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT/backend"
 set -a
-source ../.env.local
+source "$REPO_ROOT/.env.local"
 set +a
 mvn spring-boot:run
 ```
@@ -62,7 +65,8 @@ The API listens on `http://localhost:8080` by default. It starts the Temporal wo
 ### Terminal 3: UI
 
 ```bash
-cd frontend
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT/frontend"
 npm ci
 npm run dev
 ```
@@ -126,6 +130,8 @@ This clears the browser's active-session pointers; it does not delete saved requ
 - Epics and acceptance criteria: [`docs/epics/`](./docs/epics/README.md).
 
 The `.env.local` file is ignored by Git. Useful settings include `FACTORY_PORT`, `FACTORY_DB_URL`, `FACTORY_WORKSPACE_ROOT`, `TEMPORAL_TARGET`, `TEMPORAL_NAMESPACE`, `FACTORY_MAX_CONCURRENT_ACTIVITIES`, `FACTORY_ACTIVITY_MAX_ATTEMPTS`, and `FACTORY_MAX_REPAIRS`.
+
+If the run reports `Planner provider could not be reached`, check the API's model settings. `.env.example` selects Ollama at `http://localhost:11434`; Ollama must be running with the configured model available. If you use OpenAI, set `LLM_PROVIDER=openai` and `OPENAI_API_KEY` in `.env.local`, then restart the API. A shell message such as `cd: backend: No such file or directory` usually means the terminal was already in `backend/`; the commands above resolve that location automatically.
 
 ## Development checks
 
