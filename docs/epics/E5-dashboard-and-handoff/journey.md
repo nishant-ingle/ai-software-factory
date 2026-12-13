@@ -45,8 +45,10 @@ Conversation and draft errors remain visible without discarding the user's input
 
 - `npm --prefix frontend run test -- --reporter=dot` — passed, 16 UI tests.
 - `npm --prefix frontend run build` — passed, Vite production build.
-- `mvn -o -f backend/pom.xml test -q` — 101 backend tests discovered; 99 passed and 2 could not pass in this sandbox because the generated-app HTTP integration checks need local TCP binds, which fail with `java.net.SocketException: Operation not permitted`. The failures are `GeneratedBackendMavenIntegrationTest.generatedCrudBackendRunsItsMigrationAndIntegrationSuite` and `IntegrationCheckRunnerTest.runsFrontendAndBackendThenExercisesContractCrudAndCleansUp`.
-- `mvn -o -f backend/pom.xml '-Dtest=*,!GeneratedBackendMavenIntegrationTest,!IntegrationCheckRunnerTest' test -q` — passed, covering the rest of the backend suite, including run artifact packaging/controller tests and the added terminal failure-state regression.
+- `mvn -o -f backend/pom.xml test -q` — passed, 103 tests across 33 suites, with zero failures, errors, or skips. This includes generated-backend HTTP integration, frontend/backend CRUD smoke, workflow replay/repair, report generation, and artifact download coverage. It was run with local loopback binding enabled for the two service-starting integration checks.
+- `mvn -o -f templates/crud-app/backend/pom.xml test -q` — passed, the template backend health test.
+- `npm --prefix templates/crud-app/frontend run test:run` — passed, 1 template UI test.
+- `npm --prefix templates/crud-app/frontend run build` — passed, Vite production build.
 - Story-level test evidence and maps are recorded in [E5-S1](E5-S1-journey.md), [E5-S2](E5-S2-journey.md), [E5-S3](E5-S3-journey.md), and [E5-S4](E5-S4-journey.md).
 
 ## Handoff and limits

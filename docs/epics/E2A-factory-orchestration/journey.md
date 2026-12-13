@@ -56,7 +56,7 @@ Key files: [TemporalConfiguration.java](../../../backend/src/main/java/dev/softw
 - A Temporal launch exception leaves the run queued with a generic safe summary. `RunRecoveryListener` retries queued launches after startup; an already-started workflow ID is treated idempotently.
 - A transient stage activity is retried up to the configured activity attempt limit. Exhaustion marks the current stage and run failed. A quality failure with a valid owner gets a bounded repair and recheck; missing ownership or exhausted repairs is terminal.
 - A configured stage directory that is a symlink outside the workspace root is rejected. Stage-handler errors are redacted before they are exposed through run status.
-- E3A test authoring and E2B planning are registered. E3B and E4 have not registered their production handlers yet. With no handler for a later stage, E2A fails explicitly with `StageNotConfigured`; it never marks an unimplemented generation stage as successful.
+- A configured stage without a registered handler fails explicitly with `StageNotConfigured`; the current implementation registers planning, test authoring, workspace setup, backend, frontend, and quality handlers. This guard prevents future incomplete configurations from being reported as successful runs.
 
 ## Verification trail
 
@@ -66,4 +66,4 @@ Key files: [TemporalConfiguration.java](../../../backend/src/main/java/dev/softw
 
 ## Handoff and limits
 
-E2A dispatches to the E2B planning and E3A test-authoring handlers, and E3B-S1 has since registered `WORKSPACE_SETUP` against `GenerationStageHandler`. The workflow stages, Temporal task queue, retry policy, persisted status, run-scoped workspace path, and capacity limit are in place. The run contract is single-user and local, backed by H2 and one Spring Boot worker. The confirmation view only shows a run ID/status notice; a detailed run dashboard and artifact download remain E5 work. Backend/frontend code generation and quality checks remain the responsibility of their owning epics.
+E2A dispatches to the registered E2B planner, E3A test-authoring, E3B workspace/backend/frontend, and E4 quality handlers in order. The workflow stages, Temporal task queue, retry policy, persisted status, run-scoped workspace path, and capacity limit are in place. The run contract is single-user and local, backed by H2 and one Spring Boot worker. E5 provides the detailed run dashboard and project artifact download; the run contract remains independent of Temporal internals.

@@ -64,7 +64,10 @@ class IntegrationCheckRunnerTest {
     private void copyTree(Path source, Path target) throws Exception {
         try (var paths = Files.walk(source)) {
             for (Path path : paths.toList()) {
-                Path destination = target.resolve(source.relativize(path).toString());
+                Path relative = source.relativize(path);
+                if (relative.getNameCount() > 0 && java.util.Set.of("node_modules", "target", "dist", ".git")
+                        .contains(relative.getName(0).toString())) continue;
+                Path destination = target.resolve(relative.toString());
                 if (Files.isDirectory(path)) Files.createDirectories(destination);
                 else Files.copy(path, destination);
             }

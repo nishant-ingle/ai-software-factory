@@ -57,4 +57,4 @@ The Playwright discovery command was verified; a browser-driven E2E run was not 
 
 ## Handoff and limits
 
-E3B-S1 hands E3B-S2 and E3B-S3 a run-specific project skeleton, a shared and reproducible test environment, verified E3A tests, and `.factory/workspace.json`. E3B-S2 now registers backend generation and consumes E2B's shared `.factory/api-contract.json`; E3B-S3 and E4 test execution remain downstream. This walkthrough is separate from the epic-level `journey.md`, which remains reserved for completion of every E3B story under the [shared journey specification](../README.md#journeymd-specification).
+E3B-S1 hands E3B-S2 and E3B-S3 a run-specific project skeleton, a shared and reproducible test environment, verified E3A tests, and `.factory/workspace.json`. E3B-S2 and E3B-S3 consume E2B's shared `.factory/api-contract.json`; E4 then runs the authored checks and bounded repair loop. The completed epic walkthrough is in [the E3B journey](journey.md), following the [shared journey specification](../README.md#journeymd-specification).
