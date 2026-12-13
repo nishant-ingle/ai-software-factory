@@ -48,8 +48,8 @@ public class QualityStageHandler implements GenerationStageHandler {
         String details = failed.stream().map(c -> c.name() + " " + c.status() + ": " + c.summary() + "\n" + c.log()).reduce((a,b) -> a + "\n" + b).orElse("Unknown check failure");
         String owner = failed.size() == 1 && failed.getFirst().name().equals("backend") ? "BACKEND"
                 : failed.size() == 1 && failed.getFirst().name().equals("frontend") ? "FRONTEND" : null;
-        return new StageResult(false, details.substring(0, Math.min(800, details.length())), owner,
-                failed.stream().map(CommandCheckRunner.CheckResult::name).reduce((a,b) -> a + ", " + b).orElse("Quality checks"));
+        return new StageResult(false, details.substring(0, Math.min(8000, details.length())), owner,
+                failed.stream().map(c -> c.name() + " (" + c.stage() + ")").reduce((a,b) -> a + ", " + b).orElse("Quality checks"));
     }
 
     private void check(Path root, String name, String command, Path relative, List<CommandCheckRunner.CheckResult> results) {

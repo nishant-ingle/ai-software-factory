@@ -53,7 +53,16 @@ public class GenerationWorkflowImpl implements GenerationWorkflow {
                 if (repairStage == null) {
                     throw ApplicationFailure.newNonRetryableFailure("Quality check failed without an assigned developer owner.", "UnassignedQualityFailure");
                 }
-                execute(repairStage, attempt + 1, new StageResult(false, result.summary(), result.owner(), result.failedCriterion()));
+                activities.recordRepair(runId, attempt, repairStage.name(), "RUNNING", result.failedCriterion(), result.summary(), null);
+                try {
+                    StageResult repair = execute(repairStage, attempt + 1,
+                            new StageResult(false, result.summary(), repairStage.name(), result.failedCriterion()));
+                    activities.recordRepair(runId, attempt, repairStage.name(), "COMPLETED", result.failedCriterion(), result.summary(), repair.summary());
+                } catch (RuntimeException repairError) {
+                    activities.recordRepair(runId, attempt, repairStage.name(), "FAILED", result.failedCriterion(), result.summary(),
+                            safe(repairError.getMessage()));
+                    throw repairError;
+                }
                 repairAttempts = attempt;
             }
         } catch (RuntimeException error) {

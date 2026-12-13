@@ -60,6 +60,26 @@ class GenerationActivitiesImplTest {
         }
     }
 
+    @Test
+    void persistsTargetedRepairAndItsOutcomeWithoutExposingSecrets() {
+        try (HikariDataSource dataSource = database()) {
+            new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(dataSource);
+            JdbcTemplate db = new JdbcTemplate(dataSource);
+            UUID runId = seedQueuedRun(db, UUID.randomUUID());
+            GenerationActivitiesImpl activities = new GenerationActivitiesImpl(db,
+                    new RunWorkspaceService(temporaryDirectory.resolve("projects").toString()), List.of());
+            activities.recordRepair(runId, 1, "BACKEND", "RUNNING", "Book update returns 500", "api_key=secret", null);
+            Timestamp started = db.queryForObject("SELECT started_at FROM generation_repair WHERE run_id=? AND repair_number=1", Timestamp.class, runId.toString());
+            activities.recordRepair(runId, 1, "BACKEND", "COMPLETED", "Book update returns 500", "api_key=secret", "Backend repaired and compiled.");
+            assertEquals("COMPLETED", db.queryForObject("SELECT status FROM generation_repair WHERE run_id=? AND repair_number=1", String.class, runId.toString()));
+            assertEquals(started, db.queryForObject("SELECT started_at FROM generation_repair WHERE run_id=? AND repair_number=1", Timestamp.class, runId.toString()));
+            String failure = db.queryForObject("SELECT failure_summary FROM generation_repair WHERE run_id=? AND repair_number=1", String.class, runId.toString());
+            assertTrue(failure.contains("[redacted]"));
+            assertFalse(failure.contains("secret"));
+            assertTrue(db.queryForObject("SELECT completed_at FROM generation_repair WHERE run_id=? AND repair_number=1", Timestamp.class, runId.toString()) != null);
+        }
+    }
+
     private HikariDataSource database() {
         HikariDataSource dataSource = new HikariDataSource();
         dataSource.setJdbcUrl("jdbc:h2:mem:activity_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");

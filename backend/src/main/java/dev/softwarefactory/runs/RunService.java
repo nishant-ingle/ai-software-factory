@@ -83,7 +83,8 @@ public class RunService {
         List<Map<String,Object>> rows = db.queryForList("SELECT id AS \"id\",session_id AS \"session_id\",version AS \"version\",workflow_id AS \"workflow_id\",status AS \"status\",current_stage AS \"current_stage\",error_summary AS \"error_summary\",created_at AS \"created_at\",updated_at AS \"updated_at\" FROM generation_run WHERE id=?", id.toString());
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Generation run not found.");
         List<Map<String,Object>> stages = db.queryForList("SELECT stage AS \"stage\",attempt AS \"attempt\",status AS \"status\",started_at AS \"started_at\",completed_at AS \"completed_at\",error_summary AS \"error_summary\" FROM generation_stage WHERE run_id=? ORDER BY CASE stage WHEN 'PLAN' THEN 1 WHEN 'TEST_AUTHORING' THEN 2 WHEN 'WORKSPACE_SETUP' THEN 3 WHEN 'BACKEND' THEN 4 WHEN 'FRONTEND' THEN 5 WHEN 'QUALITY' THEN 6 END,attempt", id.toString());
-        return Map.of("run", rows.get(0), "stages", stages, "qualityChecks", qualityChecks(id));
+        List<Map<String,Object>> repairs = db.queryForList("SELECT repair_number AS \"repairNumber\",owner AS \"owner\",status AS \"status\",failed_criterion AS \"failedCriterion\",failure_summary AS \"failureSummary\",outcome_summary AS \"outcomeSummary\",started_at AS \"startedAt\",completed_at AS \"completedAt\" FROM generation_repair WHERE run_id=? ORDER BY repair_number", id.toString());
+        return Map.of("run", rows.get(0), "stages", stages, "repairs", repairs, "qualityChecks", qualityChecks(id));
     }
 
     private List<Map<String,Object>> qualityChecks(UUID id) {

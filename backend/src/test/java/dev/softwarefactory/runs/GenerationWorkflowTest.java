@@ -43,6 +43,8 @@ class GenerationWorkflowTest {
                     Stage.QUALITY, Stage.BACKEND, Stage.QUALITY), activities.executed);
             assertEquals(2, activities.planCalls.get(), "the transient plan error must retry once");
             assertTrue(activities.repairContextSeen);
+            assertEquals(List.of("1:BACKEND:RUNNING", "1:BACKEND:COMPLETED"), activities.repairs);
+            assertEquals("Book update returns 500", activities.repairCriterion);
             assertEquals("COMPLETED", workflow.progress().status());
             WorkflowReplayer.replayWorkflowExecution(
                     env.getWorkflowExecutionHistory(WorkflowStub.fromTyped(workflow).getExecution()),
@@ -146,13 +148,56 @@ class GenerationWorkflowTest {
             assertEquals(1, activities.backendRepairCalls);
             assertEquals(Stage.QUALITY, activities.failedAt);
             assertEquals("FAILED", workflow.progress().status());
+            assertEquals(List.of("1:BACKEND:RUNNING", "1:BACKEND:COMPLETED"), activities.repairs);
         } finally {
             env.close();
         }
     }
 
+    @Test
+    void routesFrontendFailureToFrontendAgentAndRerunsQuality() {
+        TestWorkflowEnvironment env=TestWorkflowEnvironment.newInstance();
+        try {
+            RecordingActivities activities=new RecordingActivities();
+            activities.qualityOwner="FRONTEND";
+            Worker worker=env.newWorker(QUEUE);
+            worker.registerWorkflowImplementationTypes(GenerationWorkflowImpl.class);
+            worker.registerActivitiesImplementations(activities);
+            env.start();
+            GenerationWorkflow workflow=env.getWorkflowClient().newWorkflowStub(GenerationWorkflow.class,
+                    WorkflowOptions.newBuilder().setTaskQueue(QUEUE).setWorkflowId("test-frontend-repair").build());
+            workflow.run(new WorkflowInput(UUID.randomUUID(), UUID.randomUUID(), 1, 2, 1));
+            assertEquals(List.of(Stage.PLAN, Stage.PLAN, Stage.TEST_AUTHORING, Stage.WORKSPACE_SETUP, Stage.BACKEND, Stage.FRONTEND,
+                    Stage.QUALITY, Stage.FRONTEND, Stage.QUALITY), activities.executed);
+            assertEquals(List.of("1:FRONTEND:RUNNING", "1:FRONTEND:COMPLETED"), activities.repairs);
+            assertTrue(activities.frontendRepairContextSeen);
+            assertEquals("Book update returns 500", activities.repairCriterion);
+            assertEquals("COMPLETED", workflow.progress().status());
+        } finally { env.close(); }
+    }
+
+    @Test
+    void recordsFailedRepairActivityAndStopsWithoutAnotherQualityPass() {
+        TestWorkflowEnvironment env=TestWorkflowEnvironment.newInstance();
+        try {
+            RecordingActivities activities=new RecordingActivities();
+            activities.qualityOwner="FRONTEND";
+            activities.failFrontendRepair=true;
+            Worker worker=env.newWorker(QUEUE);
+            worker.registerWorkflowImplementationTypes(GenerationWorkflowImpl.class);
+            worker.registerActivitiesImplementations(activities);
+            env.start();
+            GenerationWorkflow workflow=env.getWorkflowClient().newWorkflowStub(GenerationWorkflow.class,
+                    WorkflowOptions.newBuilder().setTaskQueue(QUEUE).setWorkflowId("test-failed-repair").build());
+            assertThrows(RuntimeException.class, () -> workflow.run(new WorkflowInput(UUID.randomUUID(), UUID.randomUUID(), 1, 2, 1)));
+            assertEquals(List.of("1:FRONTEND:RUNNING", "1:FRONTEND:FAILED"), activities.repairs);
+            assertEquals(1, activities.qualityCalls, "A failed repair must not trigger an acceptance recheck.");
+        } finally { env.close(); }
+    }
+
     private static class RecordingActivities implements GenerationActivities {
         final List<Stage> executed=new ArrayList<>();
+        final List<String> repairs=new ArrayList<>();
         final AtomicInteger planCalls=new AtomicInteger();
         int qualityCalls;
         int backendRepairCalls;
@@ -160,13 +205,22 @@ class GenerationWorkflowTest {
         String failPlanMessage;
         boolean failQualityAlways;
         boolean repairContextSeen;
+        boolean frontendRepairContextSeen;
+        boolean failFrontendRepair;
         String failureSummary;
+        String repairCriterion;
+        String qualityOwner="BACKEND";
         Stage failedAt;
 
         @Override public void startRun(UUID runId) {}
         @Override public void startStage(UUID runId, Stage stage, int attempt) {}
         @Override public StageResult executeStage(UUID runId, Stage stage, int attempt, StageResult repairContext) {
             executed.add(stage);
+            if (stage == Stage.FRONTEND && attempt > 1) {
+                frontendRepairContextSeen = repairContext != null;
+                if (repairContext != null) repairCriterion = repairContext.failedCriterion();
+                if (failFrontendRepair) throw ApplicationFailure.newNonRetryableFailure("frontend repair failed", "RepairFailure");
+            }
             int calls = stage == Stage.PLAN ? planCalls.incrementAndGet() : 0;
             if (stage == Stage.PLAN && failPlanMessage != null)
                 throw ApplicationFailure.newNonRetryableFailure(failPlanMessage, "StageNotConfigured");
@@ -175,14 +229,16 @@ class GenerationWorkflowTest {
             if (stage == Stage.BACKEND && attempt > 1) {
                 backendRepairCalls++;
                 repairContextSeen=repairContext != null;
+                if (repairContext != null) repairCriterion=repairContext.failedCriterion();
             }
             if (stage == Stage.QUALITY && (++qualityCalls == 1 || failQualityAlways)) {
                 failedAt=stage;
-                return new StageResult(false, "Backend acceptance failed", "BACKEND", "Book update returns 500");
+                return new StageResult(false, "Backend acceptance failed", qualityOwner, "Book update returns 500");
             }
             return new StageResult(true, "Stage passed", null, null);
         }
         @Override public void finishStage(UUID runId, Stage stage, int attempt, StageResult result) {}
+        @Override public void recordRepair(UUID runId, int repairNumber, String owner, String status, String failedCriterion, String failureSummary, String outcomeSummary) { repairs.add(repairNumber + ":" + owner + ":" + status); }
         @Override public void finishRun(UUID runId) {}
         @Override public void failRun(UUID runId, Stage stage, String safeSummary) { failedAt=stage; failureSummary=safeSummary; }
     }
@@ -211,6 +267,7 @@ class GenerationWorkflowTest {
             return new StageResult(true, "ok", null, null);
         }
         @Override public void finishStage(UUID runId, Stage stage, int attempt, StageResult result) {}
+        @Override public void recordRepair(UUID runId, int repairNumber, String owner, String status, String failedCriterion, String failureSummary, String outcomeSummary) {}
         @Override public void finishRun(UUID runId) {}
         @Override public void failRun(UUID runId, Stage stage, String safeSummary) {}
     }

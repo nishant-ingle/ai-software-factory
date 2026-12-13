@@ -56,6 +56,18 @@ public class GenerationActivitiesImpl implements GenerationActivities {
                 summary, Timestamp.from(Instant.now()), runId.toString());
     }
 
+    @Override public void recordRepair(UUID runId, int repairNumber, String owner, String status,
+            String failedCriterion, String failureSummary, String outcomeSummary) {
+        Timestamp now = Timestamp.from(Instant.now());
+        if ("RUNNING".equals(status)) {
+            db.update("MERGE INTO generation_repair(run_id,repair_number,owner,status,failed_criterion,failure_summary,outcome_summary,started_at,completed_at) KEY(run_id,repair_number) VALUES(?,?,?,?,?,?,NULL,?,NULL)",
+                    runId.toString(), repairNumber, owner, status, clip(failedCriterion, 1000), clip(safe(failureSummary), 8000), now);
+        } else {
+            db.update("UPDATE generation_repair SET status=?,outcome_summary=?,completed_at=? WHERE run_id=? AND repair_number=?",
+                    status, clip(safe(outcomeSummary), 1000), now, runId.toString(), repairNumber);
+        }
+    }
+
     @Override public void finishRun(UUID runId) {
         db.update("UPDATE generation_run SET status='COMPLETED',current_stage=NULL,error_summary=NULL,updated_at=? WHERE id=?",
                 Timestamp.from(Instant.now()), runId.toString());
@@ -71,4 +83,5 @@ public class GenerationActivitiesImpl implements GenerationActivities {
         String sanitized = value.replaceAll("(?i)(api[_ -]?key|token|password)\\s*[:=]\\s*[^ ,;]+", "$1=[redacted]");
         return sanitized.substring(0, Math.min(800, sanitized.length()));
     }
+    private String clip(String value, int limit) { return value == null ? null : value.substring(0, Math.min(limit, value.length())); }
 }
