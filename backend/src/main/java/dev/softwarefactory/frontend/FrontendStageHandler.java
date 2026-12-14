@@ -55,6 +55,14 @@ public class FrontendStageHandler implements GenerationStageHandler {
             button, input { font: inherit; }
             button { cursor: pointer; }
             button:focus-visible, input:focus-visible { outline: 3px solid #6c91ff; outline-offset: 2px; }
+            .app-header { max-width: 760px; padding-bottom: 30px; border-bottom: 1px solid #dfe5dc; }
+            .app-header > p:last-child { color: #5d6a64; line-height: 1.6; }
+            .app-eyebrow { margin-bottom: 10px; color: #39765c; font-size: .72rem; font-weight: 800; letter-spacing: .14em; }
+            .app-navigation { display: flex; flex-wrap: wrap; gap: 9px; margin: 22px 0 30px; }
+            .app-navigation a { padding: 8px 12px; border: 1px solid #dfe5dc; border-radius: 999px; background: #fff; color: #245f45; font-size: .88rem; font-weight: 650; text-decoration: none; }
+            .app-navigation a:focus-visible { outline: 3px solid #6c91ff; outline-offset: 2px; }
+            .planned-page { margin: 24px 0; scroll-margin-top: 20px; }
+            .planned-page > p { color: #5d6a64; line-height: 1.55; }
             @media (max-width: 680px) { main { width: min(100% - 24px, 1120px); padding-top: 28px; } }
             """;
     private static final String TEMPLATE_APP = """
@@ -63,6 +71,38 @@ public class FrontendStageHandler implements GenerationStageHandler {
                 <main>
                   <h1>Generated application</h1>
                   <p>Application views are generated from the confirmed requirements.</p>
+                </main>
+              );
+            }
+            """;
+    private static final String FALLBACK_APP_SHELL = """
+            import { APP_CONFIG } from './crudConfig.js';
+            import { CrudWorkspace } from './CrudWorkspace.jsx';
+            import './App.css';
+
+            export default function App() {
+              return (
+                <main className="app-shell">
+                  <header className="app-header">
+                    <p className="app-eyebrow">PERSONAL WORKSPACE</p>
+                    <h1>{APP_CONFIG.appName}</h1>
+                    <p>{APP_CONFIG.purpose}</p>
+                  </header>
+                  <nav className="app-navigation" aria-label="App pages">
+                    {APP_CONFIG.pages.map((page, index) => (
+                      <a key={page.name} href={`#app-page-${index}`}>{page.name}</a>
+                    ))}
+                  </nav>
+                  <div className="planned-pages">
+                    {APP_CONFIG.pages.map((page, index) => (
+                      <section id={`app-page-${index}`} className="planned-page" key={page.name}
+                        aria-labelledby={`app-page-heading-${index}`}>
+                        <h2 id={`app-page-heading-${index}`}>{page.name}</h2>
+                        <p>{page.description}</p>
+                        {index === 0 && <CrudWorkspace />}
+                      </section>
+                    ))}
+                  </div>
                 </main>
               );
             }
@@ -146,6 +186,7 @@ public class FrontendStageHandler implements GenerationStageHandler {
             FrontendGeneration generation = readOrGenerate(root, attempt, repairNumber, plan, contractNode,
                     tests.sources(), agentInput, context);
             generation = withoutEchoedTestsAndFactoryFiles(generation);
+            generation = ensureRequiredAppShell(generation);
             generation = ensureImportedStylesheets(generation, agentInput, root);
             Map<String, String> merged = agentInput;
             List<String> changedPaths;
@@ -378,6 +419,22 @@ public class FrontendStageHandler implements GenerationStageHandler {
                 .filter(file -> file != null && !sourceValidator.isTestPath(file.path())
                         && !FrontendSourceValidator.FACTORY_OWNED_PATHS.contains(file.path())).toList();
         return new FrontendGeneration(generation.schemaVersion(), productionFiles);
+    }
+
+    private FrontendGeneration ensureRequiredAppShell(FrontendGeneration generation) {
+        List<FrontendGeneration.GeneratedFile> files = new ArrayList<>(generation.files());
+        String appPath = "frontend/src/App.jsx";
+        FrontendGeneration.GeneratedFile app = files.stream().filter(file -> appPath.equals(file.path())).findFirst().orElse(null);
+        String appSource = app == null || app.contents() == null ? "" : app.contents().toLowerCase(java.util.Locale.ROOT);
+        boolean rendersPages = appSource.contains("app_config.pages.map");
+        boolean composesCrudWorkspace = appSource.contains("<crudworkspace");
+        boolean rendersPageNamesAsHeadings = Pattern.compile("(?s)<h[2-6][^>]*>\\s*\\{\\s*page\\.name\\s*}\\s*</h[2-6]>")
+                .matcher(appSource).find();
+        if (rendersPages && composesCrudWorkspace && rendersPageNamesAsHeadings
+                && appSource.contains("<main") && appSource.contains("<h1")) return generation;
+        files.removeIf(file -> appPath.equals(file.path()));
+        files.add(new FrontendGeneration.GeneratedFile(appPath, FALLBACK_APP_SHELL));
+        return new FrontendGeneration(generation.schemaVersion(), List.copyOf(files));
     }
 
     private FrontendGeneration ensureImportedStylesheets(FrontendGeneration generation, Map<String, String> existingFiles,

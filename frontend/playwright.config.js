@@ -16,7 +16,7 @@ export default defineConfig({
     headless: true,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
+    video: 'on',
   },
   webServer: {
     command: 'npm run dev -- --host 127.0.0.1 --port 5173 --strictPort',

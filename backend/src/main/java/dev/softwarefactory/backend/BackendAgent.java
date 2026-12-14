@@ -16,6 +16,9 @@ import org.springframework.stereotype.Service;
 /** Backend implementation agent with an explicit role profile and a machine-validated file response. */
 @Service
 public class BackendAgent {
+    private static final int MAX_RESPONSE_ATTEMPTS = 3;
+    private static final int MAX_CORRECTION_CONTEXT_CHARS = 12_000;
+
     private final AgentModel model;
     private final AgentProfileLoader profiles;
     private final ObjectMapper json;
@@ -44,10 +47,13 @@ public class BackendAgent {
             throw new BackendAgentException("Backend agent could not prepare the implementation request.", false, error);
         }
 
-        for (int formatAttempt = 0; formatAttempt < 2; formatAttempt++) {
+        BackendAgentException invalidResponse = null;
+        String previousResponse = null;
+        for (int formatAttempt = 0; formatAttempt < MAX_RESPONSE_ATTEMPTS; formatAttempt++) {
             String response;
             try {
-                response = model.complete(system, user);
+                String prompt = formatAttempt == 0 ? user : correctionPrompt(user, previousResponse, invalidResponse);
+                response = model.complete(system, prompt);
             } catch (PlanningException error) {
                 throw new BackendAgentException(error.getMessage(), error.retryable(), error);
             } catch (BackendAgentException error) {
@@ -69,21 +75,37 @@ public class BackendAgent {
                 }
                 return generation;
             } catch (BackendAgentException error) {
-                if (formatAttempt == 1) throw error;
-                system += "\nCorrection pass: the previous response did not match the required backend response schema. "
-                        + error.getMessage() + " Return only a valid JSON object with schemaVersion='1.0' and a files array. "
-                        + "Do not include markdown, comments, unknown fields, or authored test files.";
+                invalidResponse = error;
             } catch (IOException error) {
-                if (formatAttempt == 1) {
-                    throw new BackendAgentException("Backend agent returned malformed JSON or unknown fields.", false, error);
-                }
-                system += "\nCorrection pass: the previous response was malformed JSON or contained unknown fields. "
-                        + "Return exactly one valid JSON object matching the required schemaVersion='1.0' and files array. "
-                        + "Do not include markdown, commentary, unknown fields, or authored test files.";
+                invalidResponse = new BackendAgentException(
+                        "Backend agent returned malformed JSON or an invalid response schema: " + safeDetail(error.getMessage()), false, error);
             }
-            user += "\nYour prior response failed backend JSON/schema validation. Correct its format and return the complete production source response only.";
+            previousResponse = response;
         }
-        throw new BackendAgentException("Backend agent could not return a valid response after one format correction.", false);
+        throw invalidResponse == null
+                ? new BackendAgentException("Backend agent could not return a valid response after format corrections.", false)
+                : invalidResponse;
+    }
+
+    private String correctionPrompt(String baseUser, String previousResponse, BackendAgentException failure) {
+        String previous = previousResponse == null ? "" : abbreviate(previousResponse);
+        String reason = failure == null ? "The response did not match the required schema." : failure.getMessage();
+        return baseUser + "\n\nYour previous response failed backend JSON/schema validation: " + reason
+                + " Correct the response and return the complete production source bundle as one JSON object with "
+                + "schemaVersion='1.0' and files:[{path:string,contents:string}]. Do not include markdown, commentary, "
+                + "unknown fields, or authored test files. Previous response for correction:\n" + previous;
+    }
+
+    private String abbreviate(String value) {
+        if (value.length() <= MAX_CORRECTION_CONTEXT_CHARS) return value;
+        int half = MAX_CORRECTION_CONTEXT_CHARS / 2;
+        return value.substring(0, half) + "\n...[response excerpt shortened]...\n"
+                + value.substring(value.length() - half);
+    }
+
+    private String safeDetail(String value) {
+        if (value == null || value.isBlank()) return "JSON parsing failed.";
+        return value.length() <= 300 ? value : value.substring(0, 300);
     }
 
     private String systemPrompt(String profile) {

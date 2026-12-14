@@ -81,6 +81,7 @@ public class PlannerAgent {
                 + "- Preserve the exact confirmed appName, entity/field names and types, field optionality, and assumption statements.\n"
                 + "- Use source requirement IDs from the supplied catalogue exactly. Do not create IDs.\n"
                 + "- Every confirmed entity, feature, and requested screen must map to relevant plan elements and acceptance criteria using its supplied source IDs.\n"
+                + "- acceptanceCriterionIds must contain only IDs declared in acceptanceCriteria[].id. Never copy a sourceRequirementId such as screen:List books into acceptanceCriterionIds. Put source IDs only in sourceRequirementIds.\n"
                 + "- A plan assumption must exactly repeat a confirmed assumption and cite its assumption source ID.\n"
                 + "- Dependencies are optional metadata. Return an empty dependencies array unless the user explicitly confirmed a dependency; every listed dependency must cite the exact confirmed requirement ID. Do not list ordinary implementation choices such as the default local database.\n"
                 + "- Report needs outside the supported template in unsupportedRequirements with a reason and source IDs. Mark implementation blockers as blocking=true and repeat each in blockers. Do not silently drop unsupported needs.\n"

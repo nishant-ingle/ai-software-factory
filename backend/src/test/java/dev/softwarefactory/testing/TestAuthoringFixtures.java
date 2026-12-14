@@ -33,9 +33,9 @@ final class TestAuthoringFixtures {
         List<AuthoredTest> tests = List.of(
                 backendIntegration,
                 new AuthoredTest("frontend/src/books.api.test.jsx", "FRONTEND_API",
-                        List.of("AC-1"), List.of(), api, "RED", "it('uses /api/books', () => {});\n"),
+                        List.of("AC-1"), List.of(), api, "RED", "import { it } from 'vitest';\nit('uses /api/books', () => {});\n"),
                 new AuthoredTest("frontend/src/Library.test.jsx", "FRONTEND_COMPONENT",
-                        List.of("AC-1"), List.of("Library"), List.of(), "RED", "it('renders Library', () => {});\n"),
+                        List.of("AC-1"), List.of("Library"), List.of(), "RED", "import { it } from 'vitest';\nit('renders Library', () => {});\n"),
                 new AuthoredTest("e2e/books.spec.ts", "E2E", List.of("AC-1"), List.of(), api,
                         "RED", "test('lists books at /api/books', async () => {});\n"));
         return new TestAuthoringManifest("1.0", "1.0", criteria, tests);

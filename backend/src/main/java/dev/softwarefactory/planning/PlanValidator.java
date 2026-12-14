@@ -35,6 +35,7 @@ public class PlanValidator {
     private static final Pattern NEGATED_AUTHENTICATION = Pattern.compile(
             "(?i)(?:\\b(?:no|without|not|never|avoid|exclude|do not|does not)(?:\\s+\\w+){0,3}\\s+(?:authentication|login|sign[ -]?in)\\b"
                     + "|\\b(?:authentication|login|sign[ -]?in)\\b(?:\\s+\\w+){0,2}\\s+(?:not required|not needed|is unnecessary|is not required|isn't required)\\b)");
+    private static final Pattern NONE_AUTHENTICATION_REQUIRED = Pattern.compile("(?i)^\\s*none\\s+(?:required|needed)\\b");
 
     public List<SourceRequirement> sourceRequirements(RequirementDraft draft) {
         require(draft != null, "The confirmed requirements snapshot is missing.");
@@ -242,22 +243,59 @@ public class PlanValidator {
                     mergeRefs(entity.sourceRequirementIds(), List.of("entity:" + confirmed.name()))));
         }
 
-        List<ApiOperation> operations = new ArrayList<>();
+        List<ApiOperation> sourceOperations = new ArrayList<>();
         for (ApiOperation operation : plan.apiOperations()) {
+            sourceOperations.add(new ApiOperation(operation.entity(), operation.operation(), operation.method(),
+                    normalizeCrudPath(operation.path()), operation.description(), operation.sourceRequirementIds(),
+                    operation.acceptanceCriterionIds()));
+        }
+        Map<String, String> safeCollectionPaths = new HashMap<>();
+        for (ApiOperation operation : sourceOperations) {
+            String path = operation.path();
+            if (isSafeApiPath(path) && !hasPathParameter(path)) {
+                safeCollectionPaths.putIfAbsent(canonical(operation.entity()), path);
+            }
+        }
+        List<ApiOperation> operations = new ArrayList<>();
+        Map<String, Integer> getOperationOrdinals = new HashMap<>();
+        for (ApiOperation operation : sourceOperations) {
             boolean confirmedEntity = draft.entities().stream().anyMatch(entity -> entity.name().equals(operation.entity()));
             List<String> refs = confirmedEntity
                     ? mergeRefs(operation.sourceRequirementIds(), List.of("entity:" + operation.entity()))
                     : operation.sourceRequirementIds();
-            operations.add(new ApiOperation(operation.entity(), operation.operation(), operation.method(), normalizeCrudPath(operation.path()),
+            String path = operation.path();
+            if (!isSafeApiPath(path) && confirmedEntity) {
+                String collection = safeCollectionPaths.getOrDefault(canonical(operation.entity()), collectionPath(operation.entity()));
+                String method = operation.method().toUpperCase(Locale.ROOT);
+                int getOrdinal = "GET".equals(method)
+                        ? getOperationOrdinals.merge(canonical(operation.entity()), 1, Integer::sum) - 1 : -1;
+                path = isItemOperation(operation, getOrdinal) ? collection + "/{identifier}" : collection;
+            } else if ("GET".equalsIgnoreCase(operation.method())) {
+                getOperationOrdinals.merge(canonical(operation.entity()), 1, Integer::sum);
+            }
+            operations.add(new ApiOperation(operation.entity(), operation.operation(), operation.method(), path,
                     operation.description(), refs, operation.acceptanceCriterionIds()));
         }
 
         List<AcceptanceCriterion> criteria = new ArrayList<>(plan.acceptanceCriteria());
         List<Page> pages = new ArrayList<>(plan.pages());
+        if (pages.isEmpty() && draft.screens().isEmpty()) {
+            for (RequirementDraft.Entity confirmed : draft.entities()) {
+                String entitySource = "entity:" + confirmed.name();
+                String plural = pluralize(confirmed.name());
+                pages.add(new Page("List " + plural, "List the confirmed " + plural + ".", List.of(entitySource), List.of()));
+                pages.add(new Page("Add " + confirmed.name(), "Create a " + confirmed.name() + " record.", List.of(entitySource), List.of()));
+                pages.add(new Page("View " + confirmed.name(), "View a " + confirmed.name() + " record.", List.of(entitySource), List.of()));
+                pages.add(new Page("Edit " + confirmed.name(), "Edit a " + confirmed.name() + " record.", List.of(entitySource), List.of()));
+                pages.add(new Page("Delete " + confirmed.name(), "Delete a " + confirmed.name() + " record.", List.of(entitySource), List.of()));
+            }
+        }
         mapEquivalentConfirmedScreens(catalog, pages, unsupportedRequirements);
         boolean singleCrudEntity = draft.entities().size() == 1 && entities.size() == 1
                 && operations.stream().filter(operation -> same(operation.entity(), draft.entities().getFirst().name()))
                         .map(this::crudOperationKind).collect(java.util.stream.Collectors.toSet()).equals(CRUD_OPERATIONS);
+        boolean singleEntityWithoutConfirmedScreens = draft.entities().size() == 1 && entities.size() == 1
+                && draft.screens().isEmpty();
         for (RequirementDraft.Entity confirmed : draft.entities()) {
             String entitySource = "entity:" + confirmed.name();
             Set<String> entityFeatures = new LinkedHashSet<>();
@@ -270,15 +308,22 @@ public class PlanValidator {
                 Page page = pages.get(index);
                 boolean sharesEntityFeature = safe(page.sourceRequirementIds()).stream().anyMatch(entityFeatures::contains);
                 boolean namesEntity = canonical(page.name() + " " + page.description()).contains(canonical(confirmed.name()));
-                boolean unambiguousCrudPage = singleCrudEntity
-                        && (isEntityCrudPage(page.name() + " " + page.description())
-                                || (draft.screens().isEmpty() && pages.size() == 1));
-                if (!sharesEntityFeature && !namesEntity && !unambiguousCrudPage) continue;
+                boolean unambiguousCrudPage = draft.entities().size() == 1
+                        && isEntityCrudPage(page.name() + " " + page.description());
+                boolean solePage = singleCrudEntity && draft.screens().isEmpty() && pages.size() == 1;
+                // Generic labels like "List" or "Details" still identify the sole
+                // entity's CRUD pages, while unrelated pages such as Home remain unlinked
+                // when the user explicitly confirmed a screen list. If no screens were
+                // confirmed, every page in this single-entity CRUD plan is part of that
+                // entity's requested workflow, even when the planner gives it a generic name.
+                if (!sharesEntityFeature && !namesEntity && !unambiguousCrudPage && !solePage
+                        && !singleEntityWithoutConfirmedScreens) continue;
                 pages.set(index, new Page(page.name(), page.description(), mergeRefs(page.sourceRequirementIds(), List.of(entitySource)),
                         page.acceptanceCriterionIds()));
             }
         }
         mapUnlinkedCollectionRefinements(draft, catalog, operations, pages);
+        normalizeSourceIdsUsedAsCriterionLinks(catalog, operations, pages, criteria);
         // The planner's explicit acceptanceCriterionIds links are authoritative. Close the
         // source references over those links so an omitted edge is repaired only when another
         // plan element already establishes the relationship.
@@ -365,6 +410,22 @@ public class PlanValidator {
                         || unsupportedSources.contains(source.id());
                 if (alreadyCovered) continue;
                 if (unsupportedConfirmed.contains(source.id())) continue;
+                if (prefix.equals("feature:") && draft.entities().size() == 1) {
+                    String onlyEntity = draft.entities().getFirst().name();
+                    for (int index = 0; index < operations.size(); index++) {
+                        ApiOperation operation = operations.get(index);
+                        if (!same(operation.entity(), onlyEntity)) continue;
+                        operations.set(index, new ApiOperation(operation.entity(), operation.operation(), operation.method(),
+                                operation.path(), operation.description(), mergeRefs(operation.sourceRequirementIds(), List.of(source.id())),
+                                operation.acceptanceCriterionIds()));
+                    }
+                    for (int index = 0; index < pages.size(); index++) {
+                        Page page = pages.get(index);
+                        if (!safe(page.sourceRequirementIds()).contains("entity:" + onlyEntity)) continue;
+                        pages.set(index, new Page(page.name(), page.description(), mergeRefs(page.sourceRequirementIds(), List.of(source.id())),
+                                page.acceptanceCriterionIds()));
+                    }
+                }
                 boolean mappedToPlanElement = operations.stream().anyMatch(operation ->
                         safe(operation.sourceRequirementIds()).contains(source.id()))
                         || pages.stream().anyMatch(page -> safe(page.sourceRequirementIds()).contains(source.id()));
@@ -404,6 +465,61 @@ public class PlanValidator {
         return new ImplementationPlan(plan.schemaVersion(), plan.appName(), plan.purpose(), rootSources,
                 entities, operations, pages, criteria, plan.assumptions(), unsupportedRequirements,
                 plan.blockers(), dependencies);
+    }
+
+    /** Repairs a common model mix-up: source IDs such as screen:List books are not criterion IDs. */
+    private void normalizeSourceIdsUsedAsCriterionLinks(List<SourceRequirement> catalog, List<ApiOperation> operations,
+            List<Page> pages, List<AcceptanceCriterion> criteria) {
+        Set<String> validCriterionIds = criteria.stream().map(AcceptanceCriterion::id).collect(java.util.stream.Collectors.toSet());
+        Map<String, List<String>> criteriaBySource = new HashMap<>();
+        for (AcceptanceCriterion criterion : criteria)
+            for (String sourceId : safe(criterion.sourceRequirementIds()))
+                criteriaBySource.computeIfAbsent(sourceId, ignored -> new ArrayList<>()).add(criterion.id());
+        Set<String> knownSources = catalog.stream().map(SourceRequirement::id).collect(java.util.stream.Collectors.toSet());
+        int nextId = 1;
+        for (ApiOperation operation : List.copyOf(operations)) {
+            List<String> links = normalizeCriterionLinks(operation.acceptanceCriterionIds(), validCriterionIds,
+                    knownSources, criteriaBySource, criteria, nextId);
+            nextId += 1;
+            int index = operations.indexOf(operation);
+            operations.set(index, new ApiOperation(operation.entity(), operation.operation(), operation.method(), operation.path(),
+                    operation.description(), operation.sourceRequirementIds(), links));
+        }
+        for (Page page : List.copyOf(pages)) {
+            List<String> links = normalizeCriterionLinks(page.acceptanceCriterionIds(), validCriterionIds,
+                    knownSources, criteriaBySource, criteria, nextId);
+            nextId += 1;
+            int index = pages.indexOf(page);
+            pages.set(index, new Page(page.name(), page.description(), page.sourceRequirementIds(), links));
+        }
+    }
+
+    private List<String> normalizeCriterionLinks(List<String> links, Set<String> validCriterionIds,
+            Set<String> knownSources, Map<String, List<String>> criteriaBySource,
+            List<AcceptanceCriterion> criteria, int sequence) {
+        List<String> normalized = new ArrayList<>();
+        for (String id : safe(links)) {
+            if (validCriterionIds.contains(id)) {
+                if (!normalized.contains(id)) normalized.add(id);
+                continue;
+            }
+            if (!knownSources.contains(id)) {
+                if (!normalized.contains(id)) normalized.add(id);
+                continue;
+            }
+            List<String> replacements = criteriaBySource.get(id);
+            if (replacements == null || replacements.isEmpty()) {
+                String criterionId = "AC-LINK-" + sequence;
+                while (validCriterionIds.contains(criterionId)) criterionId = "AC-LINK-" + (++sequence);
+                criteria.add(new AcceptanceCriterion(criterionId,
+                        "The generated app satisfies the confirmed requirement: " + id.substring(id.indexOf(':') + 1), List.of(id)));
+                validCriterionIds.add(criterionId);
+                criteriaBySource.computeIfAbsent(id, ignored -> new ArrayList<>()).add(criterionId);
+                replacements = criteriaBySource.get(id);
+            }
+            for (String replacement : replacements) if (!normalized.contains(replacement)) normalized.add(replacement);
+        }
+        return normalized;
     }
 
     /** Maps differently worded confirmed screen labels onto an existing page only when their
@@ -617,6 +733,49 @@ public class PlanValidator {
         return suffix < 0 ? path : path.substring(0, suffix);
     }
 
+    private boolean isSafeApiPath(String path) {
+        if (path == null || !path.startsWith("/api/") || path.contains("\\") || path.contains("?")
+                || path.contains("#") || path.contains("%")) return false;
+        String[] segments = path.split("/", -1);
+        if (segments.length < 3 || !segments[0].isEmpty() || !"api".equals(segments[1])) return false;
+        for (int index = 2; index < segments.length; index++) {
+            String segment = segments[index];
+            if (!(API_PARAMETER.matcher(segment).matches() || API_SEGMENT.matcher(segment).matches())
+                    || ".".equals(segment) || "..".equals(segment)) return false;
+            if (API_PARAMETER.matcher(segment).matches() && index != segments.length - 1) return false;
+        }
+        return true;
+    }
+
+    private boolean hasPathParameter(String path) {
+        if (path == null) return false;
+        String lastSegment = path.substring(path.lastIndexOf('/') + 1);
+        return API_PARAMETER.matcher(lastSegment).matches();
+    }
+
+    private boolean isItemOperation(ApiOperation operation, int getOrdinal) {
+        String method = operation.method().toUpperCase(Locale.ROOT);
+        if (Set.of("PUT", "DELETE").contains(method)) return true;
+        if (!"GET".equals(method)) return false;
+        String path = operation.path();
+        if (hasPathParameter(path)) return true;
+        String label = (operation.operation() + " " + operation.description()).toLowerCase(Locale.ROOT);
+        if (Pattern.compile("\\b(list|collection|all|browse|search)\\b").matcher(label).find()) return false;
+        if (Pattern.compile("\\b(item|detail|identifier|by id|specific|single)\\b").matcher(label).find()) return true;
+        return getOrdinal > 0;
+    }
+
+    private String collectionPath(String entityName) {
+        String separated = entityName.replaceAll("([a-z0-9])([A-Z])", "$1-$2").toLowerCase(Locale.ROOT);
+        List<String> tokens = Pattern.compile("[a-z0-9]+")
+                .matcher(separated).results().map(java.util.regex.MatchResult::group).toList();
+        if (tokens.isEmpty()) throw new PlanningException("Confirmed entity name cannot form a safe API path.", false);
+        List<String> plural = new ArrayList<>(tokens);
+        int last = plural.size() - 1;
+        plural.set(last, pluralize(plural.get(last)));
+        return "/api/" + String.join("-", plural);
+    }
+
     private void validateApiPath(String path) {
         require(path.startsWith("/api/") && !path.contains("\\") && !path.contains("?") && !path.contains("#")
                         && !path.contains("%"), "API operation paths must be safe /api/ paths without query or fragment data.");
@@ -810,7 +969,8 @@ public class PlanValidator {
 
     private boolean hasAuthenticationRequirement(String value) {
         return nonblank(value) && !Set.of("none", "no authentication", "not required", "n/a")
-                .contains(canonical(value)) && !NEGATED_AUTHENTICATION.matcher(value).find();
+                .contains(canonical(value)) && !NEGATED_AUTHENTICATION.matcher(value).find()
+                && !NONE_AUTHENTICATION_REQUIRED.matcher(value).find();
     }
 
     private void require(boolean condition, String reason) {

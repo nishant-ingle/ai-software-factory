@@ -130,6 +130,49 @@ class FrontendStageHandlerTest {
     }
 
     @Test
+    void suppliesAContractBoundAppShellWhenTheModelReturnsOnlyAPlaceholder() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Path workspace = workspace("placeholder-app", runId);
+        Map<String, String> responseFiles = new java.util.LinkedHashMap<>(GeneratedBookFrontendFixture.generatedFiles());
+        responseFiles.put(GeneratedBookFrontendFixture.APP_PATH,
+                "export default function App() { return <main><h1>Generated application</h1></main>; }");
+        Probe probe = handler(new ObjectMapper(), List.of(passed()), responseFiles);
+
+        StageResult result = probe.handler().execute(runId, workspace, 1, null);
+
+        assertTrue(result.passed(), result.summary());
+        String app = Files.readString(workspace.resolve(GeneratedBookFrontendFixture.APP_PATH));
+        assertTrue(app.contains("APP_CONFIG.pages.map"));
+        assertTrue(app.contains("<CrudWorkspace />"));
+        assertTrue(app.contains("{APP_CONFIG.appName}"));
+        assertTrue(Files.isRegularFile(workspace.resolve("frontend/src/App.css")));
+    }
+
+    @Test
+    void replacesAnAppThatShowsPageDescriptionsInsteadOfScreenNames() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Path workspace = workspace("description-heading", runId);
+        Map<String, String> responseFiles = new java.util.LinkedHashMap<>(GeneratedBookFrontendFixture.generatedFiles());
+        responseFiles.put(GeneratedBookFrontendFixture.APP_PATH, """
+                import { APP_CONFIG } from './crudConfig.js';
+                import { CrudWorkspace } from './CrudWorkspace.jsx';
+                export default function App() {
+                  return <main><h1>{APP_CONFIG.appName}</h1>{APP_CONFIG.pages.map(page => <section key={page.name}>
+                    <h2>{page.description}</h2><CrudWorkspace />
+                  </section>)}</main>;
+                }
+                """);
+        Probe probe = handler(new ObjectMapper(), List.of(passed()), responseFiles);
+
+        StageResult result = probe.handler().execute(runId, workspace, 1, null);
+
+        assertTrue(result.passed(), result.summary());
+        String app = Files.readString(workspace.resolve(GeneratedBookFrontendFixture.APP_PATH));
+        assertTrue(app.contains("<h2 id={`app-page-heading-${index}`}>{page.name}</h2>"));
+        assertTrue(app.contains("{page.description}"));
+    }
+
+    @Test
     void reportsBuildFailureWhenTheRepairBudgetIsExhausted() throws Exception {
         UUID runId = UUID.randomUUID();
         Path workspace = workspace("failed", runId);

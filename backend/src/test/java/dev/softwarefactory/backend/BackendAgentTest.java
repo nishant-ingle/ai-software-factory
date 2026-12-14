@@ -78,6 +78,28 @@ class BackendAgentTest {
         assertEquals(4, result.files().size());
     }
 
+    @Test
+    void includesRejectedResponseAndSchemaErrorInCorrectionPrompt() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<String> correctionPrompt = new AtomicReference<>();
+        String invalid = "{\"schemaVersion\":\"1.0\",\"files\":[],\"extra\":true}";
+        BackendAgent agent = agent(json, (system, user) -> {
+            if (calls.getAndIncrement() == 0) return invalid;
+            correctionPrompt.set(user);
+            return generation(json, GeneratedBookFixture.generatedAgentFiles());
+        });
+
+        BackendGeneration result = agent.generate(GeneratedBookFixture.plan(),
+                new BackendApiContractWriter(json).create(GeneratedBookFixture.plan()),
+                Map.of(GeneratedBookFixture.TEST_PATH, GeneratedBookFixture.integrationTest()), Map.of(), null);
+
+        assertEquals(2, calls.get());
+        assertEquals(4, result.files().size());
+        assertTrue(correctionPrompt.get().contains(invalid));
+        assertTrue(correctionPrompt.get().contains("Unrecognized field"));
+    }
+
     private BackendAgent agent(ObjectMapper json, dev.softwarefactory.agents.AgentModel model) throws Exception {
         Path root = temp.resolve("agents");
         Files.createDirectories(root.resolve("backend"));

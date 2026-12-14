@@ -76,6 +76,10 @@ public class FrontendSourceValidator {
         if (!lowerApp.contains("crudworkspace") || !lowerApp.contains("app_config.pages")) {
             throw new IllegalArgumentException("Generated app must render planned pages and compose the factory CRUD workspace.");
         }
+        if (!Pattern.compile("(?s)<h[2-6][^>]*>\\s*\\{\\s*page\\.name\\s*}\\s*</h[2-6]>")
+                .matcher(lowerApp).find()) {
+            throw new IllegalArgumentException("Generated app must show each planned page name as a visible heading.");
+        }
         if (!lowerApp.contains("<main") || !lowerApp.contains("<h1")) {
             throw new IllegalArgumentException("Generated app shell must provide a main landmark and a top-level heading.");
         }

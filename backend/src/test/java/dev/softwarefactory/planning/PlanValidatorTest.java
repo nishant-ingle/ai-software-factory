@@ -11,6 +11,7 @@ import dev.softwarefactory.planning.ImplementationPlan.Page;
 import dev.softwarefactory.planning.ImplementationPlan.UnsupportedRequirement;
 import dev.softwarefactory.requirements.RequirementDraft;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class PlanValidatorTest {
@@ -25,6 +26,28 @@ class PlanValidatorTest {
         assertEquals(1, plan.entities().size());
         assertEquals(2, plan.acceptanceCriteria().size());
         assertFalse(validator.hasBlockingRequirements(plan));
+    }
+
+    @Test
+    void replacesKnownSourceRequirementUsedAsAcceptanceCriterionId() {
+        RequirementDraft draft = PlanningFixtures.requirements();
+        ImplementationPlan valid = PlanningFixtures.plan(draft);
+        String screenSource = "screen:" + draft.screens().getFirst();
+        ApiOperation first = valid.apiOperations().getFirst();
+        List<ApiOperation> operations = new java.util.ArrayList<>(valid.apiOperations());
+        operations.set(0, new ApiOperation(first.entity(), first.operation(), first.method(), first.path(), first.description(),
+                first.sourceRequirementIds(), List.of(screenSource)));
+        ImplementationPlan invalidLink = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                valid.sourceRequirementIds(), valid.entities(), operations, valid.pages(), valid.acceptanceCriteria(),
+                valid.assumptions(), valid.unsupportedRequirements(), valid.blockers(), valid.dependencies());
+
+        ImplementationPlan normalized = validator.completeSafeTraceabilityGaps(draft, invalidLink);
+        ApiOperation repaired = normalized.apiOperations().getFirst();
+
+        assertTrue(repaired.acceptanceCriterionIds().stream().allMatch(id -> id.startsWith("AC-")));
+        assertTrue(normalized.acceptanceCriteria().stream().anyMatch(criterion ->
+                criterion.sourceRequirementIds().contains(screenSource)));
+        assertEquals(normalized, validator.validate(draft, normalized));
     }
 
     @Test
@@ -218,6 +241,47 @@ class PlanValidatorTest {
     }
 
     @Test
+    void mapsSingleEntityToGenericPagesWhenNoScreensWereConfirmed() {
+        RequirementDraft baseDraft = PlanningFixtures.requirements();
+        RequirementDraft draft = new RequirementDraft(baseDraft.appName(), baseDraft.purpose(), baseDraft.users(),
+                baseDraft.entities(), baseDraft.features(), List.of(), baseDraft.authentication(),
+                baseDraft.constraints(), baseDraft.assumptions(), baseDraft.openQuestions());
+        ImplementationPlan valid = PlanningFixtures.plan(draft);
+        List<Page> genericPages = List.of(
+                new Page("Overview", "The application overview", List.of("app:purpose"), List.of()),
+                new Page("Record editor", "A simple form", List.of("app:purpose"), List.of()));
+        ImplementationPlan partial = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                valid.sourceRequirementIds(), valid.entities(), valid.apiOperations(), genericPages,
+                valid.acceptanceCriteria(), valid.assumptions(), valid.unsupportedRequirements(),
+                valid.blockers(), valid.dependencies());
+
+        ImplementationPlan completed = validator.completeSafeTraceabilityGaps(draft, partial);
+
+        assertTrue(completed.pages().stream().allMatch(page -> page.sourceRequirementIds().contains("entity:Book")));
+        assertTrue(completed.acceptanceCriteria().stream().anyMatch(criterion ->
+                criterion.sourceRequirementIds().contains("entity:Book")));
+        assertEquals(completed, validator.validate(draft, completed));
+    }
+
+    @Test
+    void createsDefaultCrudPagesWhenPlannerOmitsPagesAndNoScreensWereConfirmed() {
+        RequirementDraft baseDraft = PlanningFixtures.requirements();
+        RequirementDraft draft = new RequirementDraft(baseDraft.appName(), baseDraft.purpose(), baseDraft.users(),
+                baseDraft.entities(), baseDraft.features(), List.of(), baseDraft.authentication(),
+                baseDraft.constraints(), baseDraft.assumptions(), baseDraft.openQuestions());
+        ImplementationPlan valid = PlanningFixtures.plan(draft);
+        ImplementationPlan missingPages = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                valid.sourceRequirementIds(), valid.entities(), valid.apiOperations(), List.of(), valid.acceptanceCriteria(),
+                valid.assumptions(), valid.unsupportedRequirements(), valid.blockers(), valid.dependencies());
+
+        ImplementationPlan completed = validator.completeSafeTraceabilityGaps(draft, missingPages);
+
+        assertEquals(5, completed.pages().size());
+        assertTrue(completed.pages().stream().allMatch(page -> page.sourceRequirementIds().contains("entity:Book")));
+        assertEquals(completed, validator.validate(draft, completed));
+    }
+
+    @Test
     void removesUnconfirmedQueryAndFragmentSuffixesFromCrudPaths() {
         RequirementDraft draft = PlanningFixtures.requirements();
         ImplementationPlan valid = PlanningFixtures.plan(draft);
@@ -233,6 +297,32 @@ class PlanValidatorTest {
 
         assertEquals(first.path(), normalized.apiOperations().getFirst().path());
         assertEquals(normalized, validator.validate(draft, normalized));
+    }
+
+    @Test
+    void repairsUnsafeCrudPathsFromTheConfirmedEntityAndOperationShape() {
+        RequirementDraft draft = PlanningFixtures.requirements();
+        ImplementationPlan valid = PlanningFixtures.plan(draft);
+        List<ApiOperation> unsafeOperations = valid.apiOperations().stream().map(operation -> {
+            boolean item = Set.of("PUT", "DELETE").contains(operation.method())
+                    || "GET".equals(operation.method()) && operation.path().contains("{");
+            return new ApiOperation(operation.entity(), operation.operation(), operation.method(),
+                    item ? "/books/{bookId}" : "/books", operation.description(),
+                    operation.sourceRequirementIds(), operation.acceptanceCriterionIds());
+        }).toList();
+        ImplementationPlan unsafePlan = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                valid.sourceRequirementIds(), valid.entities(), unsafeOperations, valid.pages(), valid.acceptanceCriteria(),
+                valid.assumptions(), valid.unsupportedRequirements(), valid.blockers(), valid.dependencies());
+
+        ImplementationPlan repaired = validator.completeSafeTraceabilityGaps(draft, unsafePlan);
+
+        assertTrue(repaired.apiOperations().stream().filter(operation -> "GET".equals(operation.method())
+                && operation.operation().toLowerCase().contains("list"))
+                .allMatch(operation -> operation.path().equals("/api/books")));
+        assertTrue(repaired.apiOperations().stream().filter(operation -> Set.of("PUT", "DELETE").contains(operation.method())
+                || "GET".equals(operation.method()) && operation.path().contains("{"))
+                .allMatch(operation -> operation.path().equals("/api/books/{identifier}")));
+        assertEquals(repaired, validator.validate(draft, repaired));
     }
 
     @Test
@@ -278,7 +368,7 @@ class PlanValidatorTest {
     @Test
     void doesNotTreatNegativeAuthenticationTextAsAnAuthenticationRequirement() {
         for (String authentication : List.of("No login required", "No authentication required",
-                "Login is not required", "Sign-in not needed")) {
+                "Login is not required", "Sign-in not needed", "None required as it’s for a single user.")) {
             RequirementDraft baseDraft = PlanningFixtures.requirements();
             RequirementDraft draft = new RequirementDraft(baseDraft.appName(), baseDraft.purpose(), baseDraft.users(),
                     baseDraft.entities(), baseDraft.features(), baseDraft.screens(), authentication,
