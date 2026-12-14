@@ -30,6 +30,7 @@ Use links relative to the journey file for source files and artifacts. Keep the 
 | [E4 — Quality checks](E4-quality-checks/stories.md) | Execute tests, report results, and route failures back to E3B agents | E3A; E3B implementation for execution |
 | [E5 — Dashboard and handoff](E5-dashboard-and-handoff/stories.md) | Provide the user-facing workflow and generated project handoff | E1, E2A, E4 |
 | [E6 — Factory integration tests](E6-integration-tests/stories.md) | Verify real browser journeys across requirements, revisions, Temporal runs, quality results, and project downloads | E1–E5 |
+| [E7 — Factory reset controls](E7-factory-reset-controls/stories.md) | Let a user clear the saved factory session and run pointer from this browser | E5-S1 |
 
 ## MVP delivery order
 
