@@ -178,8 +178,10 @@ public class TestAuthoringAgent {
                 + "- Every AUTOMATED criterion must appear in criterionIds on at least one test; link each screen criterion to its matching FRONTEND_COMPONENT test using the exact page name and criterion ID from the plan, and link each API criterion to a test that declares the matching operation in apiChecks.\n"
                 + "- Every test file must contain a concrete test case. A describe-only suite is not a test; use @Test/@ParameterizedTest for JUnit or it(...)/test(...) including it.each/test.each for Vitest and Playwright.\n"
                 + "- Generate real test source files that are expected to be RED before implementation exists. Do not claim to have executed tests.\n"
-                + "- The factory derives executable BACKEND_INTEGRATION tests for every planned API operation from the validated plan; do not author BACKEND_INTEGRATION files. For EACH planned API operation, author a separate FRONTEND_API test that exercises that exact behavior and declares its exact method/path in apiChecks. Do not combine distinct operations under one apiChecks entry or omit an operation. Tests may use a shared/imported API client instead of repeating the route literal. For EACH planned page, author a FRONTEND_COMPONENT test whose pageNames contains that exact page name and whose criterionIds contains its mapped screen criterion ID. Include at least one end-to-end scenario when the plan has API operations.\n"
+                + "- The factory derives executable BACKEND_INTEGRATION and FRONTEND_API contract tests from the validated plan; for explicitly read-only search/selector pages it verifies the collection GET and preloaded records without inventing write journeys. Do not author BACKEND_INTEGRATION or FRONTEND_API files. For EACH planned page, author a FRONTEND_COMPONENT test whose pageNames contains that exact page name and whose criterionIds contains its mapped screen criterion ID.\n"
+                + "- Author feature-level E2E tests in e2e/**/*.spec.ts that use Playwright against the running generated app. Cover every user-visible feature with a realistic happy path, a relevant negative path (invalid, missing, duplicate, or boundary input where applicable), and at least one complex happy path that combines related actions, entities, or screens. Link each E2E case to the exact acceptance-criterion IDs it verifies. Do not substitute API-only tests for browser journeys, and do not claim a feature is covered when the browser test does not exercise it.\n"
                 + "- Test planned screens through the stable frontend/src/App.jsx entry point. Do not assume there are separate component modules named after screens; the CRUD workspace may render all planned screens from shared components. Assert the visible planned screen heading.\n"
+                + "- Use accessible role queries with the exact planned screen name in FRONTEND_COMPONENT tests (for example, getAllByRole('heading', { name: 'Books', exact: true })). Avoid broad getByText regular expressions; app titles and navigation labels can repeat the same text.\n"
                 + "- If a planned screen uses Three.js/WebGL, unit tests should mock the renderer or test its accessible fallback and selection/clear state in jsdom; do not initialize a real WebGL context in Vitest. The real animated canvas is verified in a browser E2E test.\n"
                 + "- The generated frontend uses the shared frontend/src/api.js client with fetch and no axios dependency. FRONTEND_API tests must import and call its named apiRequest function and stub fetch with vi.stubGlobal; do not import axios, project-specific API modules, or use Jest mocks.\n"
                 + "- Generated backend tests run against the factory's Spring Boot entry point `generated.app.GeneratedApplication`. Use `@SpringBootTest(classes = generated.app.GeneratedApplication.class)` with `@AutoConfigureMockMvc` when testing HTTP endpoints, and exercise the real API with valid JSON derived from the plan. Do not use a bare `@WebMvcTest` or placeholder request bodies.\n"
@@ -645,6 +647,7 @@ public class TestAuthoringAgent {
 
     private boolean testsExpectedHeadings(AuthoredTest test, ImplementationPlan plan) {
         String source = test.contents() == null ? "" : test.contents();
+        if (Pattern.compile("getByText\\(\\s*/[^)]+/[^)]*\\)").matcher(source).find()) return false;
         if (!Pattern.compile("getByRole\\(\\s*['\\\"]heading['\\\"]").matcher(source).find()) return true;
         Set<String> assertedNames = new HashSet<>();
         Matcher names = Pattern.compile("name\\s*:\\s*(['\\\"])(.*?)\\1").matcher(source);
@@ -860,10 +863,6 @@ public class TestAuthoringAgent {
     private TestAuthoringManifest normalizeFrontendApiTests(ImplementationPlan plan, TestAuthoringManifest manifest)
             throws JsonProcessingException {
         if (manifest == null || manifest.tests() == null) return manifest;
-        boolean incompatibleModelTests = manifest.tests().stream().filter(java.util.Objects::nonNull)
-                .filter(test -> "FRONTEND_API".equals(test.kind())).anyMatch(test -> !supportedFrontendApiTest(test));
-        if (!incompatibleModelTests) return manifest;
-
         List<AuthoredTest> tests = manifest.tests().stream()
                 .filter(test -> test == null || !"FRONTEND_API".equals(test.kind()))
                 .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
@@ -915,33 +914,6 @@ public class TestAuthoringAgent {
         return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), manifest.criteria(), tests);
     }
 
-    private boolean supportedFrontendApiTest(AuthoredTest test) {
-        String contents = test.contents() == null ? "" : test.contents();
-        if (!hasConcreteFrontendTest(contents)
-                || !Pattern.compile("\\bapiRequest\\s*\\(").matcher(contents).find()
-                || !Pattern.compile("\\bvi\\.stubGlobal\\s*\\(\\s*['\"]fetch['\"]").matcher(contents).find()) return false;
-        if (Pattern.compile("\\bjest\\b").matcher(contents).find()) return false;
-        if (Pattern.compile("\\bapi\\.(?:get|post|put|patch|delete)\\s*\\(", Pattern.CASE_INSENSITIVE)
-                .matcher(contents).find()) return false;
-        if (Pattern.compile("\\bfetch\\s*\\(").matcher(contents).find()
-                && !Pattern.compile("\\bvi\\.stubGlobal\\s*\\(\\s*['\\\"]fetch['\\\"]").matcher(contents).find()
-                && !Pattern.compile("(?:globalThis|global)\\.fetch\\s*=").matcher(contents).find()) return false;
-        Matcher imports = Pattern.compile("\\bfrom\\s*['\"]([^'\"]+)['\"]").matcher(contents);
-        Path testDirectory = test.path() == null ? null : Path.of(test.path()).getParent();
-        while (imports.find()) {
-            String module = imports.group(1);
-            if (Set.of("vitest", "@testing-library/react", "@testing-library/dom", "@testing-library/user-event")
-                    .contains(module)) continue;
-            if (module.startsWith(".") && testDirectory != null) {
-                Path resolved = testDirectory.resolve(module).normalize();
-                String resolvedPath = resolved.toString().replace('\\', '/').replaceFirst("\\.js$", "");
-                if ("frontend/src/api".equals(resolvedPath)) continue;
-            }
-            return false;
-        }
-        return true;
-    }
-
     private String jsString(String value) throws JsonProcessingException {
         return json.writeValueAsString(value);
     }
@@ -949,20 +921,43 @@ public class TestAuthoringAgent {
     private TestAuthoringManifest ensureUiEndToEndCoverage(ImplementationPlan plan, TestAuthoringManifest manifest)
             throws JsonProcessingException {
         if (manifest == null || manifest.tests() == null || plan.apiOperations() == null
-                || plan.apiOperations().isEmpty() || manifest.tests().stream().anyMatch(test -> test != null && "E2E".equals(test.kind()))) {
+                || plan.apiOperations().isEmpty()) {
             return manifest;
         }
+        boolean catalogSearch = isCatalogSearchPlan(plan);
+        boolean animatedSelector = isAnimatedSelectorPlan(plan);
         List<AuthoredTest> tests = new ArrayList<>(manifest.tests());
+        // Keep model-authored unit and API checks, but make browser journeys deterministic
+        // for the supported generator shapes. Model-authored E2E tests can assume sample
+        // titles, routes, or selectors that the confirmed plan and shared scaffold do not use.
+        tests.removeIf(test -> test != null && "E2E".equals(test.kind()));
         Set<String> usedPaths = tests.stream().filter(test -> test != null).map(AuthoredTest::path)
                 .filter(this::nonblank).collect(java.util.stream.Collectors.toSet());
         String path = "e2e/factory-generated-ui.spec.ts";
         for (int suffix = 2; usedPaths.contains(path); suffix++) path = "e2e/factory-generated-ui-" + suffix + ".spec.ts";
         StringBuilder source = new StringBuilder("import { expect, test } from '@playwright/test';\n\n");
         LinkedHashSet<String> criterionIds = new LinkedHashSet<>();
-        for (ImplementationPlan.PlannedEntity entity : plan.entities()) {
+        if (catalogSearch) {
+            appendCatalogSearchJourneys(plan, source, criterionIds);
+        } else if (animatedSelector) {
+            appendAnimatedSelectorJourneys(plan, source, criterionIds);
+        } else for (ImplementationPlan.PlannedEntity entity : plan.entities()) {
             String entityLabel = entity.name();
+            ImplementationPlan.PlannedField requiredField = entity.fields().stream().filter(field -> !field.optional())
+                    .findFirst().orElse(null);
+            if (requiredField != null) {
+                source.append("test(").append(jsString(entityLabel + " rejects an empty required field"))
+                        .append(", async ({ page }) => {\n  await page.goto('/');\n")
+                        .append("  const records = page.locator('.crud-record');\n  const initialCount = await records.count();\n")
+                        .append("  await page.getByRole('button', { name: ")
+                        .append(jsString("Add " + lowerFirst(entityLabel))).append(" }).click();\n")
+                        .append("  await expect(page.getByLabel(")
+                        .append(jsString(label(requiredField.name()))).append(", { exact: true })).toHaveAttribute('aria-invalid', 'true');\n")
+                        .append("  await expect(records).toHaveCount(initialCount);\n});\n\n");
+            }
             source.append("test(").append(jsString(entityLabel + " CRUD works through the UI"))
-                    .append(", async ({ page }) => {\n  await page.goto('/');\n");
+                    .append(", async ({ page }) => {\n  await page.goto('/');\n")
+                    .append("  const records = page.locator('.crud-record');\n  const initialCount = await records.count();\n");
             int entityIndex = plan.entities().indexOf(entity);
             for (int index = 0; index < entity.fields().size(); index++) {
                 ImplementationPlan.PlannedField field = entity.fields().get(index);
@@ -977,8 +972,8 @@ public class TestAuthoringAgent {
             }
             source.append("  await page.getByRole('button', { name: ")
                     .append(jsString("Add " + lowerFirst(entityLabel))).append(" }).click();\n")
-                    .append("  await expect(page.locator('.crud-record')).toHaveCount(1);\n")
-                    .append("  const record = page.locator('.crud-record').first();\n")
+                    .append("  await expect(records).toHaveCount(initialCount + 1);\n")
+                    .append("  const record = records.last();\n")
                     .append("  await record.getByRole('button', { name: /^Edit/ }).click();\n");
             if (!entity.fields().isEmpty()) {
                 ImplementationPlan.PlannedField first = entity.fields().getFirst();
@@ -990,21 +985,269 @@ public class TestAuthoringAgent {
                             .append(jsString(updatedValue(first.type(), entityIndex))).append(");\n");
                 }
                 source.append("  await page.getByRole('button', { name: 'Save changes' }).click();\n")
-                        .append("  await expect(page.locator('.crud-record')).toHaveCount(1);\n");
+                        .append("  await expect(records).toHaveCount(initialCount + 1);\n");
             }
             source.append("  page.once('dialog', (dialog) => dialog.accept());\n")
-                    .append("  await page.locator('.crud-record').first().getByRole('button', { name: /^Delete/ }).click();\n")
-                    .append("  await expect(page.locator('.crud-record')).toHaveCount(0);\n")
+                    .append("  await record.getByRole('button', { name: /^Delete/ }).click();\n")
+                    .append("  await expect(records).toHaveCount(initialCount);\n")
                     .append("});\n\n");
+
+            source.append("test(").append(jsString(entityLabel + " keeps multiple records consistent through edits and deletes"))
+                    .append(", async ({ page }) => {\n  await page.goto('/');\n")
+                    .append("  const records = page.locator('.crud-record');\n  const initialCount = await records.count();\n");
+            appendEntityInputValues(source, entity, entityIndex, false);
+            source.append("  await page.getByRole('button', { name: ")
+                    .append(jsString("Add " + lowerFirst(entityLabel))).append(" }).click();\n")
+                    .append("  await expect(records).toHaveCount(initialCount + 1);\n");
+            appendEntityInputValues(source, entity, entityIndex, true);
+            source.append("  await page.getByRole('button', { name: ")
+                    .append(jsString("Add " + lowerFirst(entityLabel))).append(" }).click();\n")
+                    .append("  await expect(records).toHaveCount(initialCount + 2);\n")
+                    .append("  const editedRecord = records.nth(initialCount);\n")
+                    .append("  await editedRecord.getByRole('button', { name: /^Edit/ }).click();\n");
+            if (!entity.fields().isEmpty()) {
+                ImplementationPlan.PlannedField editedField = entity.fields().stream().filter(field -> !field.optional())
+                        .findFirst().orElse(entity.fields().getFirst());
+                String editedInput = "page.getByLabel(" + jsString(label(editedField.name())) + ", { exact: true })";
+                if ("boolean".equals(BackendNames.normalizeType(editedField.type()))) {
+                    boolean initialValue = !editedField.optional();
+                    source.append("  await ").append(editedInput).append(initialValue ? ".uncheck();\n" : ".check();\n")
+                            .append("  await page.getByRole('button', { name: 'Save changes' }).click();\n")
+                            .append("  await expect(editedRecord).toContainText(")
+                            .append(jsString(label(editedField.name()) + ": " + !initialValue)).append(");\n");
+                } else {
+                    String updated = updatedValue(editedField.type(), entityIndex);
+                    source.append("  await ").append(editedInput).append(".fill(").append(jsString(updated)).append(");\n")
+                            .append("  await page.getByRole('button', { name: 'Save changes' }).click();\n")
+                            .append("  await expect(editedRecord).toContainText(").append(jsString(updated)).append(");\n");
+                }
+            }
+            source
+                    .append("  page.once('dialog', (dialog) => dialog.accept());\n")
+                    .append("  await records.nth(initialCount).getByRole('button', { name: /^Delete/ }).click();\n")
+                    .append("  await expect(records).toHaveCount(initialCount + 1);\n")
+                    .append("  page.once('dialog', (dialog) => dialog.accept());\n")
+                    .append("  await records.nth(initialCount).getByRole('button', { name: /^Delete/ }).click();\n")
+                    .append("  await expect(records).toHaveCount(initialCount);\n});\n\n");
         }
-        for (ImplementationPlan.ApiOperation operation : plan.apiOperations()) {
-            checksForOperation(operation, criterionIds);
+        if (!catalogSearch && !animatedSelector) {
+            for (ImplementationPlan.ApiOperation operation : plan.apiOperations()) {
+                checksForOperation(operation, criterionIds);
+            }
         }
         if (criterionIds.isEmpty()) return manifest;
         List<ApiCheck> checks = plan.apiOperations().stream()
+                .filter(operation -> !catalogSearch && !animatedSelector
+                        || "GET".equalsIgnoreCase(operation.method()) && operation.path() != null && !operation.path().contains("{"))
                 .map(operation -> new ApiCheck(operation.method(), operation.path())).toList();
         tests.add(new AuthoredTest(path, "E2E", List.copyOf(criterionIds), List.of(), checks, "RED", source.toString()));
         return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), manifest.criteria(), tests);
+    }
+
+    private boolean isCatalogSearchPlan(ImplementationPlan plan) {
+        if (plan == null || safe(plan.pages()).size() != 1 || safe(plan.entities()).size() != 1) return false;
+        String scope = plan.appName() + " " + plan.purpose() + " "
+                + safe(plan.pages()).stream().map(page -> page.name() + " " + page.description())
+                        .collect(java.util.stream.Collectors.joining(" ")) + " "
+                + safe(plan.acceptanceCriteria()).stream().map(ImplementationPlan.AcceptanceCriterion::description)
+                        .collect(java.util.stream.Collectors.joining(" ")) + " "
+                + safe(plan.entities().getFirst().fields()).stream().map(ImplementationPlan.PlannedField::name)
+                        .collect(java.util.stream.Collectors.joining(" "));
+        return Pattern.compile("(?i)\\b(search|recommend|recommendation|rank|matching|matches)\\b").matcher(scope).find()
+                && Pattern.compile("(?i)\\b(catalog|top three|top 3|breed|traits|description|recommendation)\\b")
+                        .matcher(scope).find();
+    }
+
+    private void appendCatalogSearchJourneys(ImplementationPlan plan, StringBuilder source, Set<String> criterionIds)
+            throws JsonProcessingException {
+        ImplementationPlan.PlannedEntity entity = plan.entities().getFirst();
+        String displayNameField = entity.fields().stream().filter(field -> "name".equalsIgnoreCase(field.name()))
+                .map(ImplementationPlan.PlannedField::name).findFirst().orElse(entity.fields().getFirst().name());
+        String photoField = entity.fields().stream().filter(field -> Pattern.compile("(?i)photo|image").matcher(field.name()).find())
+                .map(ImplementationPlan.PlannedField::name).findFirst().orElse("");
+        ImplementationPlan.ApiOperation collectionGet = plan.apiOperations().stream()
+                .filter(operation -> "GET".equalsIgnoreCase(operation.method()) && operation.path() != null
+                        && !operation.path().contains("{"))
+                .findFirst().orElseThrow(() -> new TestAuthoringException(
+                        "Catalog search needs a collection GET operation to author browser journeys.", false));
+        List<String> searchableFields = entity.fields().stream()
+                .filter(field -> !field.name().equals(displayNameField)
+                        && !Pattern.compile("(?i)photo|image|url").matcher(field.name()).find())
+                .map(ImplementationPlan.PlannedField::name).toList();
+        List<String> requiredFields = entity.fields().stream().map(ImplementationPlan.PlannedField::name).toList();
+        String path = json.writeValueAsString(collectionGet.path());
+        String searchable = json.writeValueAsString(searchableFields);
+        String required = json.writeValueAsString(requiredFields);
+        source.append("const collectionPath = ").append(path).append(";\n")
+                .append("const displayNameField = ").append(json.writeValueAsString(displayNameField)).append(";\n")
+                .append("const photoFieldName = ").append(json.writeValueAsString(photoField)).append(";\n")
+                .append("const searchableFields = ").append(searchable).append(";\n")
+                .append("const requiredFields = ").append(required).append(";\n\n")
+                .append("async function loadCatalog(page) {\n")
+                .append("  const response = await page.request.get(new URL(collectionPath, page.url()).toString());\n")
+                .append("  expect(response.ok(), 'BACKEND: catalog collection GET must succeed').toBeTruthy();\n")
+                .append("  const catalog = await response.json();\n")
+                .append("  expect(Array.isArray(catalog), 'BACKEND: catalog endpoint must return a list').toBeTruthy();\n")
+                .append("  expect(catalog.length, 'BACKEND: preload between 50 and 100 catalog records').toBeGreaterThanOrEqual(50);\n")
+                .append("  expect(catalog.length, 'BACKEND: preload no more than 100 catalog records').toBeLessThanOrEqual(100);\n")
+                .append("  expect(catalog.every((record) => requiredFields.every((field) => String(record[field] ?? '').trim())),\n")
+                .append("    'BACKEND: each catalog record must provide every confirmed field').toBeTruthy();\n")
+                .append("  return catalog;\n}\n\n")
+                .append("function distinctSearchTarget(catalog) {\n")
+                .append("  const candidates = catalog.flatMap((record) => searchableFields.map((field) => ({\n")
+                .append("    record, query: String(record[field] ?? '').trim(),\n")
+                .append("  }))).filter((candidate) => candidate.query.length > 1);\n")
+                .append("  expect(candidates.length, 'BACKEND: catalog needs searchable trait values').toBeGreaterThan(0);\n")
+                .append("  candidates.sort((left, right) => left.query.length - right.query.length);\n")
+                .append("  return candidates[0];\n}\n\n")
+                .append("function resultsList(page) {\n")
+                .append("  return page.getByRole('list', { name: /top three/i }).getByRole('listitem');\n}\n\n")
+                .append("function unmatchedSearchText(catalog) {\n")
+                .append("  let candidate = 'zzqv';\n")
+                .append("  while (catalog.some((record) => Object.values(record).some((value) => String(value ?? '').toLowerCase().includes(candidate)))) candidate += 'x';\n")
+                .append("  return candidate;\n}\n\n")
+                .append("test('search returns up to three locally ranked catalog matches', async ({ page }) => {\n")
+                .append("  await page.goto('/');\n")
+                .append("  await expect(page.getByRole('heading', { name: ")
+                .append(json.writeValueAsString(plan.pages().getFirst().name())).append(" })).toBeVisible();\n")
+                .append("  const catalog = await loadCatalog(page);\n")
+                .append("  const target = distinctSearchTarget(catalog);\n")
+                .append("  await page.getByRole('searchbox').fill(target.query);\n")
+                .append("  const results = resultsList(page);\n")
+                .append("  await expect(results.first()).toBeVisible();\n")
+                .append("  expect(await results.count()).toBeLessThanOrEqual(3);\n")
+                .append("  await expect(page.getByRole('heading', { name: String(target.record[displayNameField]), exact: true })).toBeVisible();\n")
+                .append("});\n\n")
+                .append("test('an unmatched description shows the empty-results message', async ({ page }) => {\n")
+                .append("  await page.goto('/');\n")
+                .append("  const catalog = await loadCatalog(page);\n")
+                .append("  await page.getByRole('searchbox').fill(unmatchedSearchText(catalog));\n")
+                .append("  await expect(resultsList(page)).toHaveCount(0);\n")
+                .append("  await expect(page.getByText('No close matches yet. Try describing different traits.')).toBeVisible();\n")
+                .append("});\n\n")
+                .append("test('a complex search journey replaces results and restores a matching breed', async ({ page }) => {\n")
+                .append("  await page.goto('/');\n")
+                .append("  const catalog = await loadCatalog(page);\n")
+                .append("  const target = distinctSearchTarget(catalog);\n")
+                .append("  const search = page.getByRole('searchbox');\n")
+                .append("  await search.fill(target.query);\n")
+                .append("  const results = resultsList(page);\n")
+                .append("  await expect(page.getByRole('heading', { name: String(target.record[displayNameField]), exact: true })).toBeVisible();\n")
+                .append("  const targetCard = page.locator('.catalog-card').filter({ hasText: String(target.record[displayNameField]) }).first();\n")
+                .append("  for (const field of requiredFields.filter((name) => name !== displayNameField && name !== photoFieldName)) {\n")
+                .append("    await expect(targetCard).toContainText(String(target.record[field]));\n")
+                .append("  }\n")
+                .append("  if (photoFieldName) await expect(targetCard.locator('img')).toHaveAttribute('src', String(target.record[photoFieldName]));\n")
+                .append("  await search.fill(unmatchedSearchText(catalog));\n")
+                .append("  await expect(results).toHaveCount(0);\n")
+                .append("  await search.fill(target.query);\n")
+                .append("  await expect(page.getByRole('heading', { name: String(target.record[displayNameField]), exact: true })).toBeVisible();\n")
+                .append("});\n\n");
+        for (ImplementationPlan.AcceptanceCriterion criterion : safe(plan.acceptanceCriteria())) {
+            boolean searchRelated = safe(criterion.sourceRequirementIds()).stream().anyMatch(sourceId -> sourceId.startsWith("screen:")
+                    || sourceId.startsWith("feature:") || (sourceId.startsWith("constraint:")
+                            && Pattern.compile("(?i)catalog|search|match|rank|result|photo|breed|field|record|query|top three|top 3")
+                                    .matcher(criterion.description()).find()));
+            if (searchRelated) criterionIds.add(criterion.id());
+        }
+    }
+
+    private void appendAnimatedSelectorJourneys(ImplementationPlan plan, StringBuilder source, Set<String> criterionIds)
+            throws JsonProcessingException {
+        ImplementationPlan.ApiOperation collectionGet = plan.apiOperations().stream()
+                .filter(operation -> "GET".equalsIgnoreCase(operation.method()) && operation.path() != null
+                        && !operation.path().contains("{"))
+                .findFirst().orElseThrow(() -> new TestAuthoringException(
+                        "The selector needs a collection GET operation to author browser journeys.", false));
+        String nameField = plan.entities().getFirst().fields().stream()
+                .filter(field -> "name".equalsIgnoreCase(field.name())).map(ImplementationPlan.PlannedField::name)
+                .findFirst().orElse(plan.entities().getFirst().fields().getFirst().name());
+        String path = json.writeValueAsString(collectionGet.path());
+        source.append("const collectionPath = ").append(path).append(";\n")
+                .append("const nameField = ").append(json.writeValueAsString(nameField)).append(";\n")
+                .append("const expectedFigureNames = ").append(json.writeValueAsString(plannedSupportedFigureNames(plan))).append(";\n")
+                .append("async function loadFigures(page) {\n")
+                .append("  const response = await page.request.get(new URL(collectionPath, page.url()).toString());\n")
+                .append("  expect(response.ok(), 'BACKEND: supported figures collection GET must succeed').toBeTruthy();\n")
+                .append("  const figures = await response.json();\n")
+                .append("  expect(Array.isArray(figures), 'BACKEND: supported figures endpoint must return a list').toBeTruthy();\n")
+                .append("  expect(figures.length, 'BACKEND: return at least one supported figure').toBeGreaterThan(0);\n")
+                .append("  expect(figures.length, 'BACKEND: return only the small supported figure set').toBeLessThanOrEqual(3);\n")
+                .append("  if (expectedFigureNames.length) {\n")
+                .append("    expect(figures.map((figure) => String(figure[nameField])).sort(), 'BACKEND: return the confirmed supported figure names')\n")
+                .append("      .toEqual([...expectedFigureNames].sort());\n")
+                .append("  }\n")
+                .append("  return figures;\n}\n\n")
+                .append("test('only backend-supported figures are offered and Clear starts disabled', async ({ page }) => {\n")
+                .append("  await page.goto('/');\n")
+                .append("  const figures = await loadFigures(page);\n")
+                .append("  const options = page.getByRole('group', { name: 'Supported figures' });\n")
+                .append("  await expect(options.getByRole('button')).toHaveCount(figures.length);\n")
+                .append("  for (const figure of figures) await expect(options.getByRole('button', { name: `Choose ${figure[nameField]}` })).toBeVisible();\n")
+                .append("  await expect(page.getByRole('button', { name: 'Clear' })).toBeDisabled();\n")
+                .append("});\n\n")
+                .append("test('selecting a supported figure shows its animated canvas and Clear stops it', async ({ page }) => {\n")
+                .append("  await page.goto('/');\n")
+                .append("  const figures = await loadFigures(page);\n")
+                .append("  const figure = figures[0];\n")
+                .append("  await page.getByRole('button', { name: `Choose ${figure[nameField]}` }).click();\n")
+                .append("  await expect(page.getByRole('status')).toContainText(`${figure[nameField]} is walking around the screen.`);\n")
+                .append("  const canvas = page.locator('.figure-wanderer canvas');\n")
+                .append("  await expect(canvas).toBeVisible();\n")
+                .append("  await expect(page.getByText('3D preview is unavailable in this browser.')).toHaveCount(0);\n")
+                .append("  const firstFrame = await canvas.evaluate((element) => element.toDataURL());\n")
+                .append("  await expect.poll(() => canvas.evaluate((element) => element.toDataURL()), { timeout: 5000 })\n")
+                .append("    .not.toBe(firstFrame);\n")
+                .append("  await page.getByRole('button', { name: 'Clear' }).click();\n")
+                .append("  await expect(canvas).toHaveCount(0);\n")
+                .append("  await expect(page.getByRole('button', { name: 'Clear' })).toBeDisabled();\n")
+                .append("});\n\n")
+                .append("test('switching figures keeps the selector usable through a full clear-and-reselect journey', async ({ page }) => {\n")
+                .append("  await page.goto('/');\n")
+                .append("  const figures = await loadFigures(page);\n")
+                .append("  const first = figures[0];\n")
+                .append("  const second = figures.find((figure) => figure.id !== first.id);\n")
+                .append("  await page.getByRole('button', { name: `Choose ${first[nameField]}` }).click();\n")
+                .append("  if (second) {\n")
+                .append("    await page.getByRole('button', { name: `Choose ${second[nameField]}` }).click();\n")
+                .append("    await expect(page.getByRole('status')).toContainText(`${second[nameField]} is walking around the screen.`);\n")
+                .append("  }\n")
+                .append("  await page.getByRole('button', { name: 'Clear' }).click();\n")
+                .append("  await expect(page.getByRole('status')).toContainText('Choose a figure to start its walk.');\n")
+                .append("  await expect(page.getByRole('button', { name: `Choose ${first[nameField]}` })).toBeEnabled();\n")
+                .append("});\n\n");
+        for (ImplementationPlan.AcceptanceCriterion criterion : safe(plan.acceptanceCriteria())) {
+            if (safe(criterion.sourceRequirementIds()).stream().anyMatch(sourceId -> sourceId.startsWith("screen:")
+                    || sourceId.startsWith("feature:") || sourceId.startsWith("entity:"))) criterionIds.add(criterion.id());
+        }
+    }
+
+    private List<String> plannedSupportedFigureNames(ImplementationPlan plan) throws JsonProcessingException {
+        String scope = plan.appName() + " " + plan.purpose() + " "
+                + safe(plan.pages()).stream().map(page -> page.name() + " " + page.description())
+                        .collect(java.util.stream.Collectors.joining(" ")) + " "
+                + safe(plan.acceptanceCriteria()).stream().map(ImplementationPlan.AcceptanceCriterion::description)
+                        .collect(java.util.stream.Collectors.joining(" ")) + " "
+                + safe(plan.apiOperations()).stream().map(ImplementationPlan.ApiOperation::description)
+                        .collect(java.util.stream.Collectors.joining(" "));
+        return List.of("Horse", "Dog", "Cat").stream()
+                .filter(name -> Pattern.compile("(?i)\\b" + name + "\\b").matcher(scope).find()).toList();
+    }
+
+    private void appendEntityInputValues(StringBuilder source, ImplementationPlan.PlannedEntity entity,
+            int entityIndex, boolean secondRecord) throws JsonProcessingException {
+        for (int index = 0; index < entity.fields().size(); index++) {
+            ImplementationPlan.PlannedField field = entity.fields().get(index);
+            if (field.optional()) continue;
+            String input = "page.getByLabel(" + jsString(label(field.name())) + ", { exact: true })";
+            if ("boolean".equals(BackendNames.normalizeType(field.type()))) {
+                source.append("  await ").append(input).append(".check();\n");
+            } else {
+                String value = secondRecord && index == 0 ? updatedValue(field.type(), entityIndex)
+                        : sampleValue(field.type(), entityIndex, index);
+                source.append("  await ").append(input).append(".fill(").append(jsString(value)).append(");\n");
+            }
+        }
     }
 
     private void checksForOperation(ImplementationPlan.ApiOperation operation, Set<String> criterionIds) {

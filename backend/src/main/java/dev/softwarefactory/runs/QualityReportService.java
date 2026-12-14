@@ -21,7 +21,7 @@ import org.springframework.stereotype.Component;
 public class QualityReportService {
     static final String REPORT = ".factory/quality-report.json";
     private static final String CHECKS = ".factory/quality-checks.json";
-    private static final List<String> REQUIRED_CHECKS = List.of("backend", "frontend", "integration");
+    private static final List<String> REQUIRED_CHECKS = List.of("backend", "frontend", "integration", "generated-app-e2e");
     private final JdbcTemplate db;
     private final RunWorkspaceService workspaces;
     private final ObjectMapper json;

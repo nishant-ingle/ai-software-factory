@@ -43,5 +43,15 @@ public class RunsController {
         return new ResponseEntity<>(archive, headers, HttpStatus.OK);
     }
 
+    @GetMapping(value="/{id}/app-e2e-results.zip", produces="application/zip")
+    public ResponseEntity<byte[]> downloadAppE2EResults(@PathVariable UUID id) {
+        byte[] archive = artifacts.downloadAppE2EResults(id);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType("application/zip"));
+        headers.setContentDisposition(ContentDisposition.attachment().filename("software-factory-e2e-results-" + id + ".zip").build());
+        headers.setContentLength(archive.length);
+        return new ResponseEntity<>(archive, headers, HttpStatus.OK);
+    }
+
     public record SubmitRun(@NotNull UUID sessionId, @Min(1) int version) {}
 }

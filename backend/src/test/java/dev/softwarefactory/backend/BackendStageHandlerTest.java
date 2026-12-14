@@ -107,7 +107,7 @@ class BackendStageHandlerTest {
                 ? new BackendBuildResult(false, 1, 150, "mvn -B -f backend/pom.xml test", "Test compilation failed", false)
                 : new BackendBuildResult(true, 0, 200, "mvn -B -f backend/pom.xml test", "Maven test passed.", false);
         BackendStageHandler handler = new BackendStageHandler(json, agent, new BackendApiContractWriter(json),
-                new BackendMigrationWriter(), new BackendRepositoryWriter(), new BackendSourceValidator(),
+                new BackendMigrationWriter(), new BackendRepositoryWriter(), new BackendCatalogSeedData(), new BackendSourceValidator(),
                 new BackendExceptionHandlerWriter(), builds, 1);
 
         StageResult result = handler.execute(runId, workspace, 1, null);
@@ -225,7 +225,8 @@ class BackendStageHandlerTest {
                         : new BackendBuildResult(false, 1, 100, "mvn test", "No build result configured", false);
             };
             return new BackendStageHandler(json, agent, new BackendApiContractWriter(json), new BackendMigrationWriter(),
-                    new BackendRepositoryWriter(), new BackendSourceValidator(), new BackendExceptionHandlerWriter(), builds, 1);
+                    new BackendRepositoryWriter(), new BackendCatalogSeedData(), new BackendSourceValidator(),
+                    new BackendExceptionHandlerWriter(), builds, 1);
         } catch (Exception error) {
             throw new IllegalStateException(error);
         }

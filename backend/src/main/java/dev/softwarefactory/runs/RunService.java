@@ -98,9 +98,29 @@ public class RunService {
             if (root == null) return List.of();
             Path report = root.resolve(".factory/quality-checks.json").normalize();
             if (!report.startsWith(root) || Files.isSymbolicLink(root.resolve(".factory")) || Files.isSymbolicLink(report) || !Files.isRegularFile(report)) return List.of();
-            return json.readValue(report.toFile(), new TypeReference<>() {});
+            List<Map<String,Object>> checks = json.readValue(report.toFile(), new TypeReference<>() {});
+            Path evidence = root.resolve(".factory/app-e2e-results").normalize();
+            boolean hasBrowserEvidence = evidence.startsWith(root) && !Files.isSymbolicLink(evidence) && Files.isDirectory(evidence)
+                    && hasRegularEvidence(evidence);
+            if (hasBrowserEvidence) {
+                for (int i = 0; i < checks.size(); i++) {
+                    Map<String,Object> check = checks.get(i);
+                    if ("generated-app-e2e".equals(check.get("name"))) {
+                        Map<String,Object> withLink = new java.util.LinkedHashMap<>(check);
+                        withLink.put("evidenceUrl", "/api/runs/" + id + "/app-e2e-results.zip");
+                        checks.set(i, withLink);
+                    }
+                }
+            }
+            return checks;
         } catch (Exception ignored) {
             return List.of();
+        }
+    }
+
+    private boolean hasRegularEvidence(Path directory) throws java.io.IOException {
+        try (var files = Files.walk(directory)) {
+            return files.anyMatch(path -> !path.equals(directory) && !Files.isSymbolicLink(path) && Files.isRegularFile(path));
         }
     }
 

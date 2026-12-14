@@ -225,13 +225,15 @@ describe('generation run progress and quality results',()=>{
   });
 
   it('shows terminal failure stage and distinct pass, fail, and not-run checks',async()=>{
-    setup();const checks=[{name:'backend',stage:'QUALITY',status:'PASS',summary:'Backend suite passed.',log:'Tests: 10, failures: 0'},{name:'frontend',stage:'QUALITY',status:'FAIL',summary:'Frontend compilation failed.',log:'Cannot resolve module x'},{name:'integration',stage:'QUALITY',status:'NOT_RUN',summary:'Integration check did not run.'}];const report={status:'FAILED',summary:'Two required quality checks remain unresolved.',checks,unresolvedFailures:[{check:'frontend',status:'FAIL',summary:'Frontend compilation failed.'},{check:'integration',status:'NOT_RUN',summary:'Integration check did not run.'}]};await route(response(runDetails('FAILED','FRONTEND',checks,report)));render(<App/>);
+    setup();const checks=[{name:'backend',stage:'QUALITY',status:'PASS',summary:'Backend suite passed.',log:'Tests: 10, failures: 0'},{name:'frontend',stage:'QUALITY',status:'FAIL',summary:'Frontend compilation failed.',log:'Cannot resolve module x'},{name:'integration',stage:'QUALITY',status:'NOT_RUN',summary:'Integration check did not run.'},{name:'generated-app-e2e',stage:'QUALITY',status:'PASS',summary:'Feature journeys passed.',evidenceUrl:'/api/runs/run-123/app-e2e-results.zip'}];const report={status:'FAILED',summary:'Two required quality checks remain unresolved.',checks,unresolvedFailures:[{check:'frontend',status:'FAIL',summary:'Frontend compilation failed.'},{check:'integration',status:'NOT_RUN',summary:'Integration check did not run.'}]};await route(response(runDetails('FAILED','FRONTEND',checks,report)));render(<App/>);
     expect(await screen.findByText('Failed at Build frontend')).toBeInTheDocument();
     expect(screen.getByText('Frontend compilation failed because a required module is missing.')).toBeInTheDocument();
     expect(screen.getByText('Two required quality checks remain unresolved.')).toBeInTheDocument();
     const quality=screen.getByRole('region',{name:'Quality report'});expect(quality.querySelector('.quality-status.pass')).toHaveTextContent('PASS');expect(quality.querySelector('.quality-status.fail')).toHaveTextContent('FAIL');expect(quality.querySelector('.quality-status.not_run')).toHaveTextContent('NOT_RUN');
     expect(screen.getByRole('region',{name:'Generated project handoff'}).textContent).toContain('Partial project files are available below.');
     expect(screen.getByRole('link',{name:'Download generated project (.zip)'})).toHaveAttribute('href','/api/runs/run-123/project.zip');
+    await userEvent.setup().click(screen.getByText('Generated app browser tests',{selector:'b'}));
+    expect(screen.getByRole('link',{name:'Download browser test evidence (.zip)'})).toHaveAttribute('href','/api/runs/run-123/app-e2e-results.zip');
     await userEvent.setup().click(screen.getByText('frontend',{selector:'b'}));
     expect(screen.getByText('Cannot resolve module x')).toBeInTheDocument();
   });

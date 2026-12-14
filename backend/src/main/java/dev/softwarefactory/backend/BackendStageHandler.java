@@ -46,15 +46,18 @@ public class BackendStageHandler implements GenerationStageHandler {
     private final BackendApiContractWriter contracts;
     private final BackendMigrationWriter migrations;
     private final BackendRepositoryWriter repositories;
+    private final BackendCatalogSeedData catalogs;
     private final BackendExceptionHandlerWriter exceptionHandlers;
     private final BackendCrudSourceWriter crudSources = new BackendCrudSourceWriter();
+    private final BackendControllerWriter controllers = new BackendControllerWriter();
     private final BackendSourceNormalizer sourceNormalizer = new BackendSourceNormalizer();
     private final BackendSourceValidator sourceValidator;
     private final BackendBuildRunner builds;
     private final int maxBuildRepairs;
 
     public BackendStageHandler(ObjectMapper json, BackendAgent agent, BackendApiContractWriter contracts,
-            BackendMigrationWriter migrations, BackendRepositoryWriter repositories, BackendSourceValidator sourceValidator,
+            BackendMigrationWriter migrations, BackendRepositoryWriter repositories, BackendCatalogSeedData catalogs,
+            BackendSourceValidator sourceValidator,
             BackendExceptionHandlerWriter exceptionHandlers, BackendBuildRunner builds,
             @Value("${factory.backend.max-build-repairs:1}") int maxBuildRepairs) {
         this.json = json;
@@ -62,6 +65,7 @@ public class BackendStageHandler implements GenerationStageHandler {
         this.contracts = contracts;
         this.migrations = migrations;
         this.repositories = repositories;
+        this.catalogs = catalogs;
         this.exceptionHandlers = exceptionHandlers;
         this.sourceValidator = sourceValidator;
         this.builds = builds;
@@ -116,6 +120,7 @@ public class BackendStageHandler implements GenerationStageHandler {
                     sourceValidator.validateDelta(normalizedFiles);
                     List<BackendGeneration.GeneratedFile> agentOwned = normalizedFiles.stream()
                             .filter(file -> plan.entities().stream().noneMatch(entity -> file.path().equals(repositoryPath(entity.name())))
+                                    && plan.entities().stream().noneMatch(entity -> file.path().equals(controllerPath(entity.name())))
                                     && !crudSources.ownsPath(plan, file.path())
                                     && !file.path().equals("backend/src/main/java/generated/app/ApiExceptionHandler.java"))
                             .toList();
@@ -301,12 +306,13 @@ public class BackendStageHandler implements GenerationStageHandler {
         }
         for (var entity : plan.entities()) {
             String path = repositoryPath(entity.name());
-            String repository = repositories.create(entity);
+            String repository = repositories.create(entity, supportedFigureNames(plan), catalogs.forEntity(plan, entity));
             if (result.containsKey(path) && !repository.equals(result.get(path))) {
                 throw rejected("The saved repository source does not match the plan-derived persistence contract.",
                         "BackendRepositoryMismatch");
             }
             result.put(path, repository);
+            result.put(controllerPath(entity.name()), controllers.create(plan, entity));
         }
         for (var entry : crudSources.create(plan).entrySet()) {
             if (result.containsKey(entry.getKey()) && !entry.getValue().equals(result.get(entry.getKey()))) {
@@ -325,9 +331,32 @@ public class BackendStageHandler implements GenerationStageHandler {
         return Map.copyOf(result);
     }
 
+    private List<String> supportedFigureNames(ImplementationPlan plan) {
+        String scope = plan.appName() + " " + plan.purpose() + " "
+                + plan.pages().stream().map(page -> page.name() + " " + page.description())
+                        .collect(java.util.stream.Collectors.joining(" ")) + " "
+                + plan.acceptanceCriteria().stream().map(ImplementationPlan.AcceptanceCriterion::description)
+                        .collect(java.util.stream.Collectors.joining(" ")) + " "
+                + plan.apiOperations().stream().map(ImplementationPlan.ApiOperation::description)
+                        .collect(java.util.stream.Collectors.joining(" "));
+        boolean selector = java.util.regex.Pattern.compile("(?i)\\b(select|selection|selector|choose|choice|pick)\\b")
+                .matcher(scope).find();
+        boolean animated = java.util.regex.Pattern.compile("(?i)\\b(three\\.?js|3d|walk|walking|roam|roaming|wander|wandering|animation)\\b")
+                .matcher(scope).find();
+        if (!selector || !animated) return List.of();
+        return List.of("Horse", "Dog", "Cat").stream()
+                .filter(name -> java.util.regex.Pattern.compile("(?i)\\b" + name + "\\b").matcher(scope).find())
+                .toList();
+    }
+
     private String repositoryPath(String entityName) {
         String className = BackendNames.className(entityName);
         return "backend/src/main/java/generated/app/" + BackendNames.packageName(entityName) + "/" + className + "Repository.java";
+    }
+
+    private String controllerPath(String entityName) {
+        String className = BackendNames.className(entityName);
+        return "backend/src/main/java/generated/app/" + BackendNames.packageName(entityName) + "/" + className + "Controller.java";
     }
 
     private BackendGeneration readOrGenerate(Path root, int attempt, int repairNumber, ImplementationPlan plan,

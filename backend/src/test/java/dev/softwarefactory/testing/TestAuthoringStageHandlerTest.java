@@ -39,9 +39,9 @@ class TestAuthoringStageHandlerTest {
         assertEquals(1, calls.get());
         assertTrue(Files.readString(workspace.resolve("backend/src/test/java/generated/app/book/BookContractIntegrationTest.java"))
                 .contains("request(HttpMethod.GET, \"/api/books\")"));
-        assertTrue(Files.isRegularFile(workspace.resolve("frontend/src/books.api.test.jsx")));
+        assertTrue(Files.isRegularFile(workspace.resolve("frontend/src/factory-api-contract.test.js")));
         assertTrue(Files.isRegularFile(workspace.resolve("frontend/src/Library.test.jsx")));
-        assertTrue(Files.isRegularFile(workspace.resolve("e2e/books.spec.ts")));
+        assertTrue(Files.isRegularFile(workspace.resolve("e2e/factory-generated-ui.spec.ts")));
         Persisted manifest = json.readValue(workspace.resolve(".factory/test-manifest.json").toFile(), Persisted.class);
         assertEquals(1, manifest.automatedCriteria());
         assertEquals(0, manifest.manualCriteria());

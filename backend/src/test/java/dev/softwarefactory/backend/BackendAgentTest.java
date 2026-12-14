@@ -42,6 +42,8 @@ class BackendAgentTest {
         assertTrue(systemPrompt.get().contains("Shared backend agent test instructions."));
         assertTrue(systemPrompt.get().contains("Backend role test profile."));
         assertTrue(systemPrompt.get().contains("Do not modify tests"));
+        assertTrue(systemPrompt.get().contains("exactly one controller handler"));
+        assertTrue(systemPrompt.get().contains("initialize that data idempotently at application startup"));
     }
 
     @Test

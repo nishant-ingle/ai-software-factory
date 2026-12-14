@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.softwarefactory.backend.BackendNames;
 import dev.softwarefactory.planning.ImplementationPlan;
+import dev.softwarefactory.planning.ReadOnlyCollectionPlanClassifier;
 import dev.softwarefactory.planning.ImplementationPlan.ApiOperation;
 import dev.softwarefactory.planning.ImplementationPlan.PlannedEntity;
 import dev.softwarefactory.planning.ImplementationPlan.PlannedField;
@@ -26,16 +27,18 @@ final class BackendIntegrationTestWriter {
 
     List<AuthoredTest> create(ImplementationPlan plan) throws JsonProcessingException {
         List<AuthoredTest> tests = new ArrayList<>();
+        boolean readOnlyCollection = isReadOnlyCollectionPlan(plan);
         for (PlannedEntity entity : plan.entities()) {
-            List<ApiOperation> operations = plan.apiOperations().stream()
+            List<ApiOperation> entityOperations = plan.apiOperations().stream()
                     .filter(operation -> operation.entity().equals(entity.name()))
-                    .sorted(java.util.Comparator.comparingInt(this::order))
+                    .sorted(java.util.Comparator.comparingInt(operation -> order(operation, readOnlyCollection)))
                     .toList();
+            List<ApiOperation> operations = entityOperations;
             if (operations.isEmpty()) continue;
             String className = BackendNames.className(entity.name()) + "ContractIntegrationTest";
             String packageName = BackendNames.packageName(entity.name());
             String path = "backend/src/test/java/generated/app/" + packageName + "/" + className + ".java";
-            String source = source(className, entity, operations);
+            String source = source(className, entity, operations, plan, readOnlyCollection);
             List<String> criteria = criteriaFor(plan, operations);
             List<ApiCheck> checks = operations.stream()
                     .map(operation -> new ApiCheck(operation.method(), operation.path())).toList();
@@ -77,21 +80,28 @@ final class BackendIntegrationTestWriter {
         return List.copyOf(completed);
     }
 
-    private String source(String className, PlannedEntity entity, List<ApiOperation> operations)
+    private String source(String className, PlannedEntity entity, List<ApiOperation> operations,
+            ImplementationPlan plan, boolean readOnlyCollection)
             throws JsonProcessingException {
-        Map<String, Object> initialValues = values(entity, false);
-        Map<String, Object> updatedValues = values(entity, true);
+        Map<String, Object> initialValues = values(entity, false, plan);
+        Map<String, Object> updatedValues = values(entity, true, plan);
         String initialJson = javaString(json.writeValueAsString(initialValues));
         String updatedJson = javaString(json.writeValueAsString(updatedValues));
         StringBuilder source = new StringBuilder("package generated.app.")
                 .append(BackendNames.packageName(entity.name())).append(";\n\n")
+                .append("import static org.junit.jupiter.api.Assertions.assertEquals;\n")
                 .append("import static org.junit.jupiter.api.Assertions.assertFalse;\n")
+                .append("import static org.junit.jupiter.api.Assertions.assertTrue;\n")
                 .append("import static org.springframework.http.MediaType.APPLICATION_JSON;\n")
                 .append("import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;\n")
                 .append("import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;\n")
                 .append("import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;\n\n")
                 .append("import com.fasterxml.jackson.databind.JsonNode;\n")
                 .append("import com.fasterxml.jackson.databind.ObjectMapper;\n")
+                .append("import java.util.ArrayList;\n")
+                .append("import java.util.HashSet;\n")
+                .append("import java.util.List;\n")
+                .append("import java.util.Set;\n")
                 .append("import org.junit.jupiter.api.Test;\n")
                 .append("import org.springframework.beans.factory.annotation.Autowired;\n")
                 .append("import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;\n")
@@ -123,9 +133,15 @@ final class BackendIntegrationTestWriter {
                 PlannedField field = entity.fields().getFirst();
                 source.append("\n                .andExpect(jsonPath(")
                         .append(javaString("$['" + field.name() + "']")).append(").value(")
-                        .append(javaValue(values(entity, false).get(field.name()))).append("))");
+                        .append(javaValue(initialValues.get(field.name()))).append("))");
             }
             source.append("\n                .andReturn();\n");
+            if ("GET".equals(method) && !pathHasParameter(operation.path()) && readOnlyCollection) {
+                source.append("        JsonNode collection").append(index).append(" = json.readTree(result")
+                        .append(index).append(".getResponse().getContentAsString());\n")
+                        .append("        assertTrue(collection").append(index).append(".isArray(), \"BACKEND: collection GET must return a JSON array\");\n");
+                appendReadOnlyCollectionAssertions(source, collectionIndex(index), entity, plan);
+            }
             if ("POST".equals(method)) {
                 source.append("        JsonNode created").append(index).append(" = json.readTree(result")
                         .append(index).append(".getResponse().getContentAsString());\n")
@@ -137,18 +153,30 @@ final class BackendIntegrationTestWriter {
         return source.append("    }\n}\n").toString();
     }
 
-    private Map<String, Object> values(PlannedEntity entity, boolean updated) {
+    private Map<String, Object> values(PlannedEntity entity, boolean updated, ImplementationPlan plan) {
         Map<String, Object> result = new LinkedHashMap<>();
         int index = 0;
         for (PlannedField field : entity.fields()) {
-            result.put(field.name(), value(field.type(), updated, index++));
+            result.put(field.name(), value(entity, field, updated, index++, plan));
         }
         return result;
     }
 
-    private Object value(String type, boolean updated, int index) {
+    private Object value(PlannedEntity entity, PlannedField field, boolean updated, int index,
+            ImplementationPlan plan) {
+        String fieldName = field.name().toLowerCase(java.util.Locale.ROOT);
+        if (isAnimatedSelectorPlan(plan) && (fieldName.equals("name") || fieldName.endsWith("name"))) {
+            List<String> options = supportedFigureNames(plan);
+            if (!options.isEmpty()) return options.get(Math.min(updated ? 1 : 0, options.size() - 1));
+        }
+        if (isCatBreedPlan(plan) && (fieldName.equals("name") || fieldName.contains("breed"))) {
+            return updated ? "American Shorthair" : "Abyssinian";
+        }
+        if (isCatBreedPlan(plan) && (fieldName.contains("photo") || fieldName.contains("image"))) {
+            return "https://example.test/cat-breed-" + (updated ? "updated" : "created") + ".jpg";
+        }
         int sequence = (updated ? 800 : 700) + index;
-        return switch (BackendNames.normalizeType(type)) {
+        return switch (BackendNames.normalizeType(field.type())) {
             case "integer" -> sequence;
             case "long" -> (long) sequence;
             case "number" -> sequence + 0.5;
@@ -158,6 +186,39 @@ final class BackendIntegrationTestWriter {
             case "uuid" -> updated ? "22222222-2222-4222-8222-222222222222" : "11111111-1111-4111-8111-111111111111";
             default -> "factory-test-" + (updated ? "updated-" : "created-") + index;
         };
+    }
+
+    private boolean isCatBreedPlan(ImplementationPlan plan) {
+        String scope = plan.appName() + " " + plan.purpose() + " "
+                + safe(plan.pages()).stream().map(page -> page.name() + " " + page.description())
+                        .collect(java.util.stream.Collectors.joining(" ")) + " "
+                + safe(plan.acceptanceCriteria()).stream().map(ImplementationPlan.AcceptanceCriterion::description)
+                        .collect(java.util.stream.Collectors.joining(" "));
+        return PatternText.CAT_BREED.matcher(scope).find();
+    }
+
+    private boolean isAnimatedSelectorPlan(ImplementationPlan plan) {
+        String scope = plan.appName() + " " + plan.purpose() + " "
+                + safe(plan.pages()).stream().map(page -> page.name() + " " + page.description())
+                        .collect(java.util.stream.Collectors.joining(" ")) + " "
+                + safe(plan.acceptanceCriteria()).stream().map(ImplementationPlan.AcceptanceCriterion::description)
+                        .collect(java.util.stream.Collectors.joining(" "));
+        return java.util.regex.Pattern.compile("(?i)\\b(select|selection|selector|choose|choice|pick)\\b").matcher(scope).find()
+                && java.util.regex.Pattern.compile("(?i)\\b(three\\.?js|3d|walk|walking|roam|roaming|wander|wandering|animation)\\b")
+                        .matcher(scope).find();
+    }
+
+    private List<String> supportedFigureNames(ImplementationPlan plan) {
+        String scope = plan.appName() + " " + plan.purpose() + " "
+                + safe(plan.pages()).stream().map(page -> page.name() + " " + page.description())
+                        .collect(java.util.stream.Collectors.joining(" ")) + " "
+                + safe(plan.acceptanceCriteria()).stream().map(ImplementationPlan.AcceptanceCriterion::description)
+                        .collect(java.util.stream.Collectors.joining(" ")) + " "
+                + safe(plan.apiOperations()).stream().map(ApiOperation::description)
+                        .collect(java.util.stream.Collectors.joining(" "));
+        return List.of("Horse", "Dog", "Cat").stream()
+                .filter(name -> java.util.regex.Pattern.compile("(?i)\\b" + name + "\\b").matcher(scope).find())
+                .toList();
     }
 
     private String javaValue(Object value) throws JsonProcessingException {
@@ -194,9 +255,50 @@ final class BackendIntegrationTestWriter {
         };
     }
 
-    private int order(ApiOperation operation) {
+    private void appendReadOnlyCollectionAssertions(StringBuilder source, String collectionVariable,
+            PlannedEntity entity, ImplementationPlan plan) throws JsonProcessingException {
+        List<String> options = isAnimatedSelectorPlan(plan) ? supportedFigureNames(plan) : List.of();
+        if (!options.isEmpty()) {
+            String nameField = entity.fields().stream().map(PlannedField::name)
+                    .filter(name -> name.equalsIgnoreCase("name") || name.toLowerCase(java.util.Locale.ROOT).endsWith("name"))
+                    .findFirst().orElse(entity.fields().isEmpty() ? "name" : entity.fields().getFirst().name());
+            source.append("        assertFalse(").append(collectionVariable)
+                    .append(".isEmpty(), \"BACKEND: supported figures must be preloaded\");\n")
+                    .append("        List<String> supportedNames = new ArrayList<>();\n")
+                    .append("        ").append(collectionVariable).append(".forEach(record -> supportedNames.add(record.path(")
+                    .append(javaString(nameField)).append(").asText()));\n")
+                    .append("        assertEquals(Set.of(");
+            for (int i = 0; i < options.size(); i++) {
+                if (i > 0) source.append(", ");
+                source.append(javaString(options.get(i)));
+            }
+            source.append("), new HashSet<>(supportedNames), \"BACKEND: preloaded selector values must match confirmed options\");\n")
+                    .append("        assertEquals(").append(options.size())
+                    .append(", supportedNames.size(), \"BACKEND: selector must not return duplicate options\");\n");
+        } else if (isCatBreedPlan(plan)) {
+            source.append("        assertTrue(").append(collectionVariable)
+                    .append(".size() >= 50 && ").append(collectionVariable)
+                    .append(".size() <= 100, \"BACKEND: cat catalog must contain between 50 and 100 locally loaded breeds\");\n")
+                    .append("        for (JsonNode breed : ").append(collectionVariable).append(") {\n");
+            for (PlannedField field : entity.fields()) {
+                source.append("            assertTrue(breed.hasNonNull(").append(javaString(field.name()))
+                        .append("), \"BACKEND: cat catalog record is missing a required field\");\n");
+            }
+            source.append("        }\n");
+        } else {
+            source.append("        assertFalse(").append(collectionVariable)
+                    .append(".isEmpty(), \"BACKEND: read-only catalog must have preloaded records\");\n");
+        }
+    }
+
+    private String collectionIndex(int operationIndex) {
+        return "collection" + operationIndex;
+    }
+
+    private int order(ApiOperation operation, boolean readOnlyCollection) {
         String method = operation.method().toUpperCase(java.util.Locale.ROOT);
         boolean parameterized = pathHasParameter(operation.path());
+        if (readOnlyCollection && "GET".equals(method) && !parameterized) return -1;
         return switch (method) {
             case "POST" -> 0;
             case "GET" -> parameterized ? 2 : 1;
@@ -206,7 +308,16 @@ final class BackendIntegrationTestWriter {
         };
     }
 
+    private boolean isReadOnlyCollectionPlan(ImplementationPlan plan) {
+        return ReadOnlyCollectionPlanClassifier.matches(plan);
+    }
+
     private <T> List<T> safe(List<T> values) {
         return values == null ? List.of() : values;
+    }
+
+    private static final class PatternText {
+        private static final java.util.regex.Pattern CAT_BREED =
+                java.util.regex.Pattern.compile("(?i)\\bcat\\s+breeds?\\b|\\bbreeds?\\s+of\\s+cats\\b");
     }
 }

@@ -13,12 +13,17 @@ class FrontendCrudScaffoldWriterTest {
 
     @Test
     void createsReadOnlyAccessibleSelectorForAConfirmedSinglePageChoiceFlow() throws Exception {
-        ImplementationPlan base = GeneratedBookFrontendFixture.plan();
-        ImplementationPlan plan = new ImplementationPlan(base.schemaVersion(), base.appName(), base.purpose(),
-                base.sourceRequirementIds(), base.entities(), base.apiOperations(),
+        List<String> entitySource = List.of("entity:SupportedFigure");
+        ImplementationPlan plan = new ImplementationPlan("1.0", "Critter Parade", "A playful figure selector", List.of(),
+                List.of(new ImplementationPlan.PlannedEntity("SupportedFigure", "A supported figure",
+                        List.of(new ImplementationPlan.PlannedField("name", "string", List.of("field:SupportedFigure.name"))), entitySource)),
+                List.of(new ImplementationPlan.ApiOperation("SupportedFigure", "List supported figures", "GET",
+                        "/api/supported-figures", "Return the supported figures", entitySource, List.of("AC-SELECT"))),
                 List.of(new ImplementationPlan.Page("Figure Selector", "Single screen to choose a supported 3D figure.",
-                        List.of("entity:Book"), List.of("AC-BOOK-CRUD"))),
-                base.acceptanceCriteria(), base.assumptions(), base.unsupportedRequirements(), base.blockers(), base.dependencies());
+                        entitySource, List.of("AC-SELECT"))),
+                List.of(new ImplementationPlan.AcceptanceCriterion("AC-SELECT",
+                        "Choose Horse, Dog, or Cat and watch the selected 3D figure roam; Clear stops the figure.", entitySource)),
+                List.of(), List.of(), List.of(), List.of());
         var contract = new BackendApiContractWriter(json).create(plan);
 
         var files = new FrontendCrudScaffoldWriter(json).create(plan, contract);

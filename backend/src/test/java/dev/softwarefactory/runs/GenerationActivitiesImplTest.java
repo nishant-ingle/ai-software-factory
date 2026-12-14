@@ -98,9 +98,9 @@ class GenerationActivitiesImplTest {
             assertEquals("FAILED", db.queryForObject("SELECT status FROM generation_run WHERE id=?", String.class, runId.toString()));
             var report = new ObjectMapper().readValue(workspaces.workspaceFor(runId).resolve(QualityReportService.REPORT).toFile(), new TypeReference<java.util.Map<String,Object>>() {});
             assertEquals("FAILED", report.get("status"));
-            assertEquals(3, ((List<?>) report.get("checks")).size());
+            assertEquals(4, ((List<?>) report.get("checks")).size());
             assertTrue(((List<?>) report.get("checks")).stream().map(c -> (java.util.Map<?,?>) c).allMatch(c -> "NOT_RUN".equals(c.get("status"))));
-            assertEquals(3, ((List<?>) report.get("unresolvedFailures")).size());
+            assertEquals(4, ((List<?>) report.get("unresolvedFailures")).size());
         }
     }
 
@@ -140,7 +140,8 @@ class GenerationActivitiesImplTest {
             Files.writeString(checks, """
                     [{"name":"backend","stage":"QUALITY","status":"PASS","command":"mvn -B test","summary":"passed"},
                      {"name":"frontend","stage":"QUALITY","status":"PASS","command":"npm run test:run","summary":"passed"},
-                     {"name":"integration","stage":"QUALITY","status":"PASS","command":"CRUD smoke","summary":"passed"}]
+                     {"name":"integration","stage":"QUALITY","status":"PASS","command":"CRUD smoke","summary":"passed"},
+                     {"name":"generated-app-e2e","stage":"QUALITY","status":"PASS","command":"npm run test:e2e","summary":"browser journeys passed"}]
                     """);
             GenerationActivitiesImpl activities = new GenerationActivitiesImpl(db, workspaces, List.of());
             activities.recordRepair(runId, 1, "BACKEND", "RUNNING", "update criterion", "failed output", null);
@@ -151,7 +152,7 @@ class GenerationActivitiesImplTest {
             var report = new ObjectMapper().readValue(workspaces.workspaceFor(runId).resolve(QualityReportService.REPORT).toFile(), new TypeReference<java.util.Map<String,Object>>() {});
             assertEquals("COMPLETED", report.get("status"));
             assertTrue(String.valueOf(report.get("summary")).contains("All required quality checks passed"));
-            assertEquals(3, ((List<?>) report.get("checks")).size());
+            assertEquals(4, ((List<?>) report.get("checks")).size());
             assertEquals(1, ((List<?>) report.get("repairs")).size());
             assertEquals(2, ((List<?>) report.get("decisions")).size());
             assertTrue(((List<?>) report.get("unresolvedFailures")).isEmpty());

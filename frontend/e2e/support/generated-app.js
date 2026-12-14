@@ -72,6 +72,16 @@ export async function seedGeneratedCollection(request, app, entityName, records)
     const response = await request.post(`${app.apiURL}${create.path}`, { data: record });
     if (!response.ok()) throw new Error(`Could not seed ${entity.name}: HTTP ${response.status()} ${await response.text()}`);
   }
+  return getGeneratedCollection(request, app, entityName);
+}
+
+export async function getGeneratedCollection(request, app, entityName) {
+  const plan = JSON.parse(await readFile(join(app.projectRoot, '.factory', 'plan.json'), 'utf8'));
+  const entity = plan.entities?.find((item) => item.name.toLowerCase() === entityName.toLowerCase());
+  if (!entity) throw new Error(`Generated plan does not contain entity ${entityName}.`);
+  const operations = plan.apiOperations?.filter((item) => item.entity.toLowerCase() === entity.name.toLowerCase()) || [];
+  const list = operations.find((item) => item.method.toUpperCase() === 'GET' && !item.path.includes('{'));
+  if (!list) throw new Error(`Generated plan is missing collection GET for ${entity.name}.`);
   const response = await request.get(`${app.apiURL}${list.path}`);
   if (!response.ok()) throw new Error(`Could not list ${entity.name}: HTTP ${response.status()} ${await response.text()}`);
   return { entity, path: list.path, records: await response.json() };

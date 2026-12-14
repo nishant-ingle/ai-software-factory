@@ -43,9 +43,12 @@ class RunServiceTest {
                     "Status reads must not create the workspace before E3B-S1 runs.");
             Path evidence = workspaceService.workspaceFor(runId).resolve(".factory/quality-checks.json");
             Files.createDirectories(evidence.getParent());
-            Files.writeString(evidence, "[{\"name\":\"backend\",\"status\":\"FAIL\",\"stage\":\"QUALITY\",\"command\":\"mvn -B test\",\"log\":\"failure\"}]");
+            Files.writeString(evidence, "[{\"name\":\"backend\",\"status\":\"FAIL\",\"stage\":\"QUALITY\",\"command\":\"mvn -B test\",\"log\":\"failure\"},{\"name\":\"generated-app-e2e\",\"status\":\"FAIL\",\"stage\":\"QUALITY\",\"summary\":\"Browser journey failed.\"}]");
+            Path browserEvidence = workspaceService.workspaceFor(runId).resolve(".factory/app-e2e-results/report.json");
+            Files.createDirectories(browserEvidence.getParent()); Files.writeString(browserEvidence,"{}");
             java.util.List<?> attached = (java.util.List<?>) unavailable.get(UUID.fromString((String) firstRun.get("id"))).get("qualityChecks");
             assertEquals("FAIL", ((Map<?, ?>) attached.get(0)).get("status"));
+            assertEquals("/api/runs/" + runId + "/app-e2e-results.zip", ((Map<?, ?>) attached.get(1)).get("evidenceUrl"));
             Path finalReport = workspaceService.workspaceFor(UUID.fromString((String) firstRun.get("id"))).resolve(".factory/quality-report.json");
             Files.createDirectories(finalReport.getParent());
             Files.writeString(finalReport, "{\"status\":\"FAILED\",\"summary\":\"One failed check\",\"checks\":[],\"unresolvedFailures\":[]}");

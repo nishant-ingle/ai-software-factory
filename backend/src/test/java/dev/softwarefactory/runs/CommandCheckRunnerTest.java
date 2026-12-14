@@ -33,4 +33,11 @@ class CommandCheckRunnerTest {
         assertTrue(result.truncated());
         assertTrue(result.log().length() < 33_000);
     }
+
+    @Test void suppliesIsolatedEnvironmentOverridesToGeneratedProjectCommands() throws Exception {
+        var result = new CommandCheckRunner(Duration.ofSeconds(2)).run("env", "printf %s \"$FACTORY_E2E_FRONTEND_PORT\"",
+                Files.createTempDirectory("factory-check"), java.util.Map.of("FACTORY_E2E_FRONTEND_PORT", "54321"));
+        assertEquals(CommandCheckRunner.CheckStatus.PASS, result.status());
+        assertEquals("54321", result.log());
+    }
 }

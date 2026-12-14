@@ -90,7 +90,10 @@ class TestAuthoringAgentTest {
 
         TestAuthoringManifest result = agent.author(TestAuthoringFixtures.plan());
 
-        assertEquals(expected, result);
+        assertEquals(expected.criteria(), result.criteria());
+        assertEquals(testsWithoutFactoryGenerated(expected), testsWithoutFactoryGenerated(result));
+        assertTrue(result.tests().stream().anyMatch(test -> "E2E".equals(test.kind())
+                && test.path().startsWith("e2e/factory-generated-ui")));
         assertTrue(system.get().contains("shared factory rules"));
         assertTrue(system.get().contains("tester role rules"));
         assertTrue(system.get().contains("expected to be RED"));
@@ -128,7 +131,64 @@ class TestAuthoringAgentTest {
         assertTrue(result.tests().stream().anyMatch(test -> "BACKEND_INTEGRATION".equals(test.kind())));
         assertTrue(result.tests().stream().anyMatch(test -> "FRONTEND_API".equals(test.kind())));
         assertTrue(result.tests().stream().anyMatch(test -> "FRONTEND_COMPONENT".equals(test.kind())));
-        assertTrue(result.tests().stream().anyMatch(test -> "E2E".equals(test.kind())));
+        AuthoredTest e2e = result.tests().stream().filter(test -> "E2E".equals(test.kind()))
+                .filter(test -> test.path().startsWith("e2e/factory-generated-ui")).findFirst().orElseThrow();
+        assertTrue(e2e.contents().contains("rejects an empty required field"));
+        assertTrue(e2e.contents().contains("keeps multiple records consistent through edits and deletes"));
+    }
+
+    @Test
+    void replacesCrudAssumptionsWithHappyNegativeAndComplexCatalogSearchJourneys() throws Exception {
+        ImplementationPlan base = TestAuthoringFixtures.plan();
+        ImplementationPlan searchPlan = new ImplementationPlan(base.schemaVersion(), base.appName(), base.purpose(),
+                base.sourceRequirementIds(), List.of(new ImplementationPlan.PlannedEntity("Book", "A book in a local catalog",
+                        List.of(new ImplementationPlan.PlannedField("title", "string", List.of()),
+                                new ImplementationPlan.PlannedField("description", "string", List.of()),
+                                new ImplementationPlan.PlannedField("photo", "string", List.of())), List.of())),
+                base.apiOperations(),
+                List.of(new ImplementationPlan.Page("Library", "Search the local catalog by described traits.",
+                        List.of(), List.of("AC-1"))),
+                List.of(new ImplementationPlan.AcceptanceCriterion("AC-1", "Return the top three catalog matches and details.",
+                        List.of("feature:Search catalog"))),
+                base.assumptions(), base.unsupportedRequirements(), base.blockers(), base.dependencies());
+
+        TestAuthoringManifest result = agent((system, user) -> write(TestAuthoringFixtures.manifest())).author(searchPlan);
+        AuthoredTest e2e = result.tests().stream().filter(test -> "E2E".equals(test.kind()))
+                .filter(test -> test.path().startsWith("e2e/factory-generated-ui")).findFirst().orElseThrow();
+
+        assertTrue(e2e.contents().contains("search returns up to three locally ranked catalog matches"));
+        assertTrue(e2e.contents().contains("an unmatched description shows the empty-results message"));
+        assertTrue(e2e.contents().contains("a complex search journey replaces results"));
+        assertTrue(e2e.contents().contains("BACKEND: preload between 50 and 100 catalog records"));
+        assertTrue(e2e.contents().contains("function unmatchedSearchText(catalog)"));
+        assertTrue(e2e.contents().contains("unmatchedSearchText(catalog)"));
+        assertFalse(e2e.contents().contains("factory-no-such-cat-trait"));
+        assertFalse(e2e.contents().contains(".crud-record"));
+        assertEquals(List.of("AC-1"), e2e.criterionIds());
+        assertEquals(List.of(new TestAuthoringManifest.ApiCheck("GET", "/api/books")), e2e.apiChecks());
+    }
+
+    @Test
+    void replacesCrudAssumptionsWithSupportedFigureAndAnimationJourneys() throws Exception {
+        ImplementationPlan base = TestAuthoringFixtures.plan();
+        ImplementationPlan selectorPlan = new ImplementationPlan(base.schemaVersion(), base.appName(), base.purpose(),
+                base.sourceRequirementIds(), base.entities(), base.apiOperations(),
+                List.of(new ImplementationPlan.Page("Library", "Choose a 3D figure and watch it walk.",
+                        List.of(), List.of("AC-1"))),
+                List.of(new ImplementationPlan.AcceptanceCriterion("AC-1", "Select, animate, switch, and clear a figure.",
+                        List.of("feature:3D animated selector"))),
+                base.assumptions(), base.unsupportedRequirements(), base.blockers(), base.dependencies());
+
+        TestAuthoringManifest result = agent((system, user) -> write(TestAuthoringFixtures.manifest())).author(selectorPlan);
+        AuthoredTest e2e = result.tests().stream().filter(test -> "E2E".equals(test.kind()))
+                .filter(test -> test.path().startsWith("e2e/factory-generated-ui")).findFirst().orElseThrow();
+
+        assertTrue(e2e.contents().contains("only backend-supported figures are offered"));
+        assertTrue(e2e.contents().contains("animated canvas and Clear stops it"));
+        assertTrue(e2e.contents().contains("full clear-and-reselect journey"));
+        assertTrue(e2e.contents().contains("BACKEND: supported figures collection GET must succeed"));
+        assertFalse(e2e.contents().contains(".crud-record"));
+        assertEquals(List.of("AC-1"), e2e.criterionIds());
     }
 
     @Test
@@ -169,8 +229,8 @@ class TestAuthoringAgentTest {
 
         assertEquals(1, calls.get());
         assertEquals(result.tests().size(), result.tests().stream().map(AuthoredTest::path).distinct().count());
-        AuthoredTest renamed = result.tests().getLast();
-        assertEquals("frontend/src/LibraryGenerated2.test.jsx", renamed.path());
+        assertTrue(result.tests().stream().anyMatch(test -> "frontend/src/LibraryGenerated2.test.jsx".equals(test.path())));
+        assertTrue(result.tests().stream().anyMatch(test -> "E2E".equals(test.kind())));
     }
 
     @Test
@@ -191,6 +251,26 @@ class TestAuthoringAgentTest {
                 .findFirst().orElseThrow();
         assertEquals("frontend/src/Library.test.jsx", normalized.path());
         assertTrue(normalized.contents().contains("render(<main>"));
+    }
+
+    @Test
+    void replacesAmbiguousRegexTextMatcherWithExactPlannedHeadingAssertion() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        AuthoredTest component = base.tests().stream().filter(test -> "FRONTEND_COMPONENT".equals(test.kind()))
+                .findFirst().orElseThrow();
+        AuthoredTest ambiguous = new AuthoredTest(component.path(), component.kind(), component.criterionIds(),
+                component.pageNames(), component.apiChecks(), component.expectedInitialStatus(),
+                "import { render, screen } from '@testing-library/react';\n"
+                        + "import App from './App';\n"
+                        + "it('renders Books', () => { render(<App />); expect(screen.getByText(/Books/i)).toBeInTheDocument(); });\n");
+        TestAuthoringManifest invalid = replace(base, base.tests().indexOf(component), ambiguous);
+
+        TestAuthoringManifest result = agent((system, user) -> write(invalid)).author(TestAuthoringFixtures.plan());
+
+        AuthoredTest normalized = result.tests().stream().filter(test -> "FRONTEND_COMPONENT".equals(test.kind()))
+                .findFirst().orElseThrow();
+        assertTrue(normalized.contents().contains("getAllByRole('heading', { name: \"Library\", exact: true })"));
+        assertFalse(normalized.contents().contains("getByText(/Books/i)"));
     }
 
     @Test
@@ -252,7 +332,10 @@ class TestAuthoringAgentTest {
                 List.of(new TestAuthoringManifest.CriterionDisposition("AC-1", "AUTOMATED", ""),
                         new TestAuthoringManifest.CriterionDisposition("AC-2", "MANUAL", "Requires human visual judgment.")),
                 base.tests());
-        assertEquals(withManual, agent((s, u) -> write(withManual)).author(plan));
+        TestAuthoringManifest result = agent((s, u) -> write(withManual)).author(plan);
+        assertEquals(withManual.criteria(), result.criteria());
+        assertEquals(testsWithoutFactoryGenerated(withManual), testsWithoutFactoryGenerated(result));
+        assertTrue(result.tests().stream().anyMatch(test -> "E2E".equals(test.kind())));
 
         TestAuthoringManifest noReason = new TestAuthoringManifest("1.0", "1.0",
                 List.of(new TestAuthoringManifest.CriterionDisposition("AC-1", "AUTOMATED", ""),
@@ -319,6 +402,67 @@ class TestAuthoringAgentTest {
     }
 
     @Test
+    void replacesModelBrowserTestsThatAssumeRoutesAndSelectorsOutsideTheGeneratedScaffold() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        List<AuthoredTest> tests = base.tests().stream().map(test -> "E2E".equals(test.kind())
+                ? new AuthoredTest("e2e/books.spec.ts", "E2E", test.criterionIds(), List.of(), test.apiChecks(), "RED",
+                        "import { test, expect } from '@playwright/test';\n"
+                                + "test('legacy model path', async ({page}) => { await page.goto('/books'); "
+                                + "await page.locator('ul.books-list').toContainText('1984'); });\n")
+                : test).toList();
+
+        TestAuthoringManifest result = agent((system, user) -> write(new TestAuthoringManifest(
+                base.schemaVersion(), base.planSchemaVersion(), base.criteria(), tests))).author(TestAuthoringFixtures.plan());
+
+        assertTrue(result.tests().stream().noneMatch(test -> "e2e/books.spec.ts".equals(test.path())));
+        AuthoredTest journey = result.tests().stream().filter(test -> "E2E".equals(test.kind())).findFirst().orElseThrow();
+        assertTrue(journey.contents().contains("page.goto('/')"));
+        assertTrue(journey.contents().contains(".crud-record"));
+        assertTrue(journey.contents().contains("keeps multiple records consistent through edits and deletes"));
+    }
+
+    @Test
+    void replacesApparentlyCompleteModelBrowserSuiteWithPlanDerivedJourneys() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        AuthoredTest original = base.tests().stream().filter(test -> "E2E".equals(test.kind())).findFirst().orElseThrow();
+        AuthoredTest modelSuite = new AuthoredTest(original.path(), original.kind(), original.criterionIds(),
+                original.pageNames(), original.apiChecks(), original.expectedInitialStatus(), """
+                        import { expect, test } from '@playwright/test';
+                        test('Books page displays correctly', async ({ page }) => {
+                          await page.goto('/');
+                          await expect(page.locator('h1:has-text("Books")')).toBeVisible();
+                        });
+                        test('rejects invalid book data', async ({ page }) => {
+                          await page.goto('/');
+                          await expect(page.locator('input[required]')).toBeVisible();
+                        });
+                        test('multiple books work in a complex journey', async ({ page }) => {
+                          await page.goto('/');
+                          await expect(page.locator('.crud-record')).toHaveCount(2);
+                        });
+                        """);
+        int index = base.tests().indexOf(original);
+        TestAuthoringManifest response = replace(base, index, modelSuite);
+
+        TestAuthoringManifest result = agent((system, user) -> write(response)).author(TestAuthoringFixtures.plan());
+
+        assertTrue(result.tests().stream().noneMatch(test -> "e2e/books.spec.ts".equals(test.path())));
+        AuthoredTest generated = result.tests().stream().filter(test -> "E2E".equals(test.kind())).findFirst().orElseThrow();
+        assertTrue(generated.path().startsWith("e2e/factory-generated-ui"));
+        assertFalse(generated.contents().contains("Books page displays correctly"));
+        assertFalse(generated.contents().contains("h1:has-text(\"Books\")"));
+        assertTrue(generated.contents().contains("Book rejects an empty required field"));
+        assertTrue(generated.contents().contains("Book CRUD works through the UI"));
+        assertTrue(generated.contents().contains("Book keeps multiple records consistent through edits and deletes"));
+        String complexJourney = generated.contents().substring(generated.contents().indexOf(
+                "Book keeps multiple records consistent through edits and deletes"));
+        assertTrue(complexJourney.contains("const editedRecord = records.nth(initialCount)"));
+        assertTrue(complexJourney.contains("editedRecord.getByRole('button', { name: /^Edit/ })"));
+        assertTrue(complexJourney.contains("await expect(editedRecord).toContainText"));
+        assertTrue(complexJourney.contains("Save changes"));
+    }
+
+    @Test
     void acceptsApiTestThatUsesTheSharedFetchClient() throws Exception {
         TestAuthoringManifest base = TestAuthoringFixtures.manifest();
         AuthoredTest apiTest = base.tests().get(1);
@@ -334,7 +478,13 @@ class TestAuthoringAgentTest {
                         + "});\n");
         TestAuthoringManifest manifest = replace(base, 1, sharedClientTest);
 
-        assertEquals(manifest, agent((s, u) -> write(manifest)).author(TestAuthoringFixtures.plan()));
+        TestAuthoringManifest result = agent((s, u) -> write(manifest)).author(TestAuthoringFixtures.plan());
+        assertEquals(manifest.criteria(), result.criteria());
+        assertEquals(testsWithoutFactoryGenerated(manifest), testsWithoutFactoryGenerated(result));
+        AuthoredTest generated = result.tests().stream().filter(test -> "FRONTEND_API".equals(test.kind())).findFirst().orElseThrow();
+        assertTrue(generated.contents().contains("apiRequest(\"GET\", \"/api/books\")"));
+        assertTrue(generated.contents().contains("fetchMock"));
+        assertTrue(result.tests().stream().anyMatch(test -> "E2E".equals(test.kind())));
     }
 
     @Test
@@ -451,7 +601,13 @@ class TestAuthoringAgentTest {
                         + "});\n");
         TestAuthoringManifest manifest = replace(base, 1, parameterized);
 
-        assertEquals(manifest, agent((s, u) -> write(manifest)).author(TestAuthoringFixtures.plan()));
+        TestAuthoringManifest result = agent((s, u) -> write(manifest)).author(TestAuthoringFixtures.plan());
+        assertEquals(manifest.criteria(), result.criteria());
+        assertEquals(testsWithoutFactoryGenerated(manifest), testsWithoutFactoryGenerated(result));
+        AuthoredTest accepted = result.tests().stream().filter(test -> "FRONTEND_API".equals(test.kind())).findFirst().orElseThrow();
+        assertTrue(accepted.contents().contains("it(\"GET /api/books\""));
+        assertTrue(accepted.contents().contains("apiRequest(\"GET\", \"/api/books\")"));
+        assertTrue(result.tests().stream().anyMatch(test -> "E2E".equals(test.kind())));
     }
 
     @Test
@@ -722,6 +878,11 @@ class TestAuthoringAgentTest {
 
         assertEquals("AUTOMATED", result.criteria().getFirst().disposition());
         assertEquals("", result.criteria().getFirst().reason());
+    }
+
+    private List<AuthoredTest> testsWithoutFactoryGenerated(TestAuthoringManifest manifest) {
+        return manifest.tests().stream()
+                .filter(test -> !"E2E".equals(test.kind()) && !"FRONTEND_API".equals(test.kind())).toList();
     }
 
     private TestAuthoringAgent agent(dev.softwarefactory.agents.AgentModel model) throws Exception {

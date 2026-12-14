@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { supportedFigures } from './fixtures/figure-catalog.js';
 import {
   expectConfirmedDraft,
   sendUserMessage,
@@ -8,7 +7,7 @@ import {
   updateDraftFields,
   waitForCompletedRun,
 } from './support/factory-flow.js';
-import { seedGeneratedCollection, startGeneratedApp } from './support/generated-app.js';
+import { getGeneratedCollection, startGeneratedApp } from './support/generated-app.js';
 
 test.use({ launchOptions: { args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=swiftshader'] } });
 
@@ -57,7 +56,7 @@ test('full app creation: Critter Parade selector with a real animated Three.js f
 
   const app = await startGeneratedApp(runId);
   try {
-    const seeded = await seedGeneratedCollection(request, app, 'SupportedFigure', supportedFigures);
+    const seeded = await getGeneratedCollection(request, app, 'SupportedFigure');
     expect(seeded.records.map((record) => record.name)).toEqual(['Horse', 'Dog', 'Cat']);
 
     const externalRequests = [];

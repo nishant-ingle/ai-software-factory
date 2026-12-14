@@ -81,6 +81,43 @@ public class RunArtifactService {
         }
     }
 
+    public byte[] downloadAppE2EResults(UUID runId) {
+        runRow(runId);
+        Path workspace = workspaces.existingWorkspaceFor(runId).orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND, "No generated-app browser evidence is available for this run."));
+        Path factory = workspace.resolve(".factory").normalize();
+        Path results = factory.resolve("app-e2e-results").normalize();
+        if (!factory.startsWith(workspace) || !results.startsWith(workspace)
+                || Files.isSymbolicLink(factory) || Files.isSymbolicLink(results) || !Files.isDirectory(results)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No generated-app browser evidence is available for this run.");
+        }
+        try {
+            Path realResults = results.toRealPath();
+            if (!realResults.startsWith(workspace.toRealPath())) throw new IOException("Browser evidence escaped the run workspace.");
+            List<Path> files;
+            try (var paths = Files.walk(realResults)) {
+                files = paths.filter(path -> !path.equals(realResults) && !Files.isSymbolicLink(path))
+                        .filter(Files::isRegularFile).sorted(Comparator.comparing(path -> realResults.relativize(path).toString()))
+                        .toList();
+            }
+            if (files.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "No generated-app browser evidence is available for this run.");
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (ZipOutputStream zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
+                Set<String> names = new HashSet<>();
+                for (Path file : files) {
+                    String name = "app-e2e-results/" + realResults.relativize(file).toString().replace('\\', '/');
+                    if (!safeArchivePath(Path.of(name)) || !names.add(name)) throw new IOException("Unsafe browser evidence archive path.");
+                    ZipEntry entry = new ZipEntry(name); entry.setTime(0L); zip.putNextEntry(entry);
+                    copyNoFollow(file, zip); zip.closeEntry();
+                }
+            }
+            return bytes.toByteArray();
+        } catch (IOException error) {
+            throw new IllegalStateException("Generated-app browser evidence could not be packaged.", error);
+        }
+    }
+
     private Map<String,Object> runRow(UUID runId) {
         return db.queryForList("SELECT r.status AS \"status\",s.draft_json AS \"draft_json\",r.session_id AS \"session_id\",r.version AS \"version\" FROM generation_run r JOIN requirement_session s ON s.id=r.session_id WHERE r.id=?", runId.toString())
                 .stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Generation run not found."));

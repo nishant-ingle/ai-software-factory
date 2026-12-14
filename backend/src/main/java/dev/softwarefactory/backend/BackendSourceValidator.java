@@ -23,6 +23,8 @@ public class BackendSourceValidator {
     private static final Pattern AWS_KEY = Pattern.compile("AKIA[0-9A-Z]{16}");
     private static final Pattern GITHUB_KEY = Pattern.compile("gh[pousr]_[A-Za-z0-9]{30,}");
     private static final Pattern PRIVATE_KEY = Pattern.compile("-----BEGIN [A-Z ]*PRIVATE KEY-----");
+    private static final Pattern SERVICE_STARTUP_CONFIGURATION = Pattern.compile(
+            "(?m)@(?:Configuration|Bean)\\b|\\b(?:ApplicationRunner|CommandLineRunner)\\b");
     private static final Pattern FIELD_ANNOTATION = Pattern.compile("@(?:NotNull|NotBlank|NotEmpty|Positive|PositiveOrZero|Email|Size)\\b"
             + "(?:\\s*\\([^)]*\\))?(?:\\s*@[A-Za-z_$][\\w.$]*(?:\\s*\\([^)]*\\))?)*"
             + "\\s+[A-Za-z_$][\\w.$<>?,\\[\\]]*\\s+");
@@ -52,6 +54,9 @@ public class BackendSourceValidator {
             }
             if (!paths.add(file.path())) throw new IllegalArgumentException("Backend agent returned a duplicate path: " + file.path());
             if (containsSecret(file.contents())) throw new IllegalArgumentException("Backend agent output contains a credential-like secret.");
+            if (file.path().endsWith("Service.java") && SERVICE_STARTUP_CONFIGURATION.matcher(file.contents()).find()) {
+                throw new IllegalArgumentException("Backend service source must not declare startup configuration or data-loader beans; the factory owns supported catalog initialization.");
+            }
             total += file.contents().length();
             if (file.contents().length() > 150_000 || total > 1_500_000) {
                 throw new IllegalArgumentException("Backend agent output exceeds the source size limit.");
@@ -64,7 +69,7 @@ public class BackendSourceValidator {
         if (plan == null || generatedFiles == null || generatedFiles.isEmpty()) {
             throw new IllegalArgumentException("Backend source validation requires a plan and generated files.");
         }
-        Set<String> actualMappings = new HashSet<>();
+        List<String> actualMappings = new java.util.ArrayList<>();
         for (Map.Entry<String, String> entry : generatedFiles.entrySet()) {
             if (!safePath(entry.getKey()) || (!entry.getKey().startsWith(JAVA_ROOT) && !isMigrationPath(entry.getKey()))) {
                 throw new IllegalArgumentException("Generated backend manifest contains a path outside the assigned boundary.");
@@ -127,10 +132,12 @@ public class BackendSourceValidator {
             }
         }
 
-        Set<String> plannedMappings = plan.apiOperations().stream()
+        Map<String, Long> actualMappingCounts = actualMappings.stream()
+                .collect(java.util.stream.Collectors.groupingBy(java.util.function.Function.identity(), java.util.stream.Collectors.counting()));
+        Map<String, Long> plannedMappingCounts = plan.apiOperations().stream()
                 .map(operation -> operation.method().toUpperCase(Locale.ROOT) + " " + operation.path())
-                .collect(java.util.stream.Collectors.toSet());
-        if (!actualMappings.equals(plannedMappings)) {
+                .collect(java.util.stream.Collectors.groupingBy(java.util.function.Function.identity(), java.util.stream.Collectors.counting()));
+        if (!actualMappingCounts.equals(plannedMappingCounts)) {
             throw new IllegalArgumentException("Generated controller mappings must exactly match the planned API operations.");
         }
 

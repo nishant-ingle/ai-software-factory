@@ -14,11 +14,17 @@ public class CommandCheckRunner {
     public CommandCheckRunner(Duration timeout) { this.timeout = timeout; }
 
     public CheckResult run(String name, String command, Path directory) {
+        return run(name, command, directory, java.util.Map.of());
+    }
+
+    public CheckResult run(String name, String command, Path directory, java.util.Map<String, String> environment) {
         long start = System.nanoTime();
         Process process = null;
         try {
-            process = GeneratedProcessEnvironment.removeSecrets(
-                    new ProcessBuilder("sh", "-c", command).directory(directory.toFile()).redirectErrorStream(true)).start();
+            ProcessBuilder builder = GeneratedProcessEnvironment.removeSecrets(
+                    new ProcessBuilder("sh", "-c", command).directory(directory.toFile()).redirectErrorStream(true));
+            builder.environment().putAll(environment);
+            process = builder.start();
             Process running = process;
             java.util.concurrent.CompletableFuture<byte[]> output = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
                 try (var stream = running.getInputStream(); var captured = new java.io.ByteArrayOutputStream()) {

@@ -29,6 +29,47 @@ class PlanValidatorTest {
     }
 
     @Test
+    void acceptsReadOnlyCatalogPlanWithOnlyACollectionGetOperation() {
+        RequirementDraft draft = new RequirementDraft("ManuPedia", "Find cat breeds by traits", List.of("Viewer"),
+                List.of(new RequirementDraft.Entity("CatBreed", List.of(new RequirementDraft.Field("name", "string")))),
+                List.of("Search cat breeds by traits", "Display the three best matching breeds"),
+                List.of("Single search screen"), "None", List.of(), List.of(), List.of());
+        ImplementationPlan base = PlanningFixtures.plan(draft);
+        ApiOperation collectionGet = withOnlyCollectionGet(base).apiOperations().getFirst();
+        ImplementationPlan readOnly = new ImplementationPlan(base.schemaVersion(), base.appName(), base.purpose(),
+                base.sourceRequirementIds(), base.entities(), List.of(collectionGet),
+                List.of(new Page("Search breeds", "Search local cat breeds by described traits.",
+                        List.of("screen:Single search screen"), List.of())),
+                base.acceptanceCriteria(), base.assumptions(), base.unsupportedRequirements(), base.blockers(), base.dependencies());
+
+        ImplementationPlan completed = validator.completeSafeTraceabilityGaps(draft, readOnly);
+
+        assertEquals(completed, validator.validate(draft, completed));
+        assertEquals(1, completed.apiOperations().size());
+        assertEquals("GET", completed.apiOperations().getFirst().method());
+        assertFalse(completed.apiOperations().getFirst().path().contains("{"));
+    }
+
+    @Test
+    void readOnlySearchPlanRejectsInventedWriteOperations() {
+        RequirementDraft draft = new RequirementDraft("ManuPedia", "Find cat breeds by traits", List.of("Viewer"),
+                List.of(new RequirementDraft.Entity("CatBreed", List.of(new RequirementDraft.Field("name", "string")))),
+                List.of("Search cat breeds by traits", "Display the three best matching breeds"),
+                List.of("Single search screen"), "None", List.of(), List.of(), List.of());
+        ImplementationPlan base = PlanningFixtures.plan(draft);
+        ImplementationPlan readOnlyPageWithCrud = new ImplementationPlan(base.schemaVersion(), base.appName(), base.purpose(),
+                base.sourceRequirementIds(), base.entities(), base.apiOperations(),
+                List.of(new Page("Search breeds", "Search local cat breeds by described traits.",
+                        List.of("screen:Single search screen"), List.of())),
+                base.acceptanceCriteria(), base.assumptions(), base.unsupportedRequirements(), base.blockers(), base.dependencies());
+
+        PlanningException error = assertThrows(PlanningException.class,
+                () -> validator.validate(draft, validator.completeSafeTraceabilityGaps(draft, readOnlyPageWithCrud)));
+
+        assertTrue(error.getMessage().contains("must expose only one collection GET operation"));
+    }
+
+    @Test
     void rejectsUnrequestedPagesForASingleConfirmedSearchScreen() {
         RequirementDraft draft = new RequirementDraft("ManuPedia", "Self entertainment", List.of("Viewer"),
                 List.of(new RequirementDraft.Entity("CatBreed", List.of(
@@ -51,7 +92,7 @@ class PlanValidatorTest {
                         new RequirementDraft.Field("photo", "string")))),
                 List.of("Search cat breeds by traits", "Display the three best matches with details and photos"),
                 List.of("Single search screen"), "None", List.of(), List.of(), List.of());
-        ImplementationPlan base = PlanningFixtures.plan(draft);
+        ImplementationPlan base = withOnlyCollectionGet(PlanningFixtures.plan(draft));
         List<AcceptanceCriterion> criteria = new java.util.ArrayList<>(base.acceptanceCriteria());
         criteria.add(new AcceptanceCriterion("AC-SCREEN-1", "The single search screen shows ranked results.",
                 List.of("screen:Single search screen")));
@@ -74,7 +115,7 @@ class PlanValidatorTest {
                         new RequirementDraft.Field("name", "string")))),
                 List.of("Choose a supported figure", "Clear the selected figure"),
                 List.of("Single Figure Selector screen"), "None", List.of(), List.of(), List.of());
-        ImplementationPlan base = PlanningFixtures.plan(draft);
+        ImplementationPlan base = withOnlyCollectionGet(PlanningFixtures.plan(draft));
         List<AcceptanceCriterion> criteria = new java.util.ArrayList<>(base.acceptanceCriteria());
         criteria.add(new AcceptanceCriterion("AC-SELECTOR-SCREEN", "The selector shows supported figures.",
                 List.of("screen:Single Figure Selector screen")));
@@ -476,18 +517,21 @@ class PlanValidatorTest {
 
         RequirementDraft negative = new RequirementDraft(baseDraft.appName(), baseDraft.purpose(), baseDraft.users(),
                 baseDraft.entities(), baseDraft.features(), baseDraft.screens(), "None",
-                List.of("No reminders, external integrations, or scheduled jobs"),
+                List.of("No login, external models, downloaded images, external services, or network calls."),
                 baseDraft.assumptions(), baseDraft.openQuestions());
         ImplementationPlan negativeBase = PlanningFixtures.plan(negative);
         ImplementationPlan invented = new ImplementationPlan(negativeBase.schemaVersion(), negativeBase.appName(), negativeBase.purpose(),
                 negativeBase.sourceRequirementIds(), negativeBase.entities(), negativeBase.apiOperations(), negativeBase.pages(),
                 negativeBase.acceptanceCriteria(), negativeBase.assumptions(),
-                List.of(new UnsupportedRequirement("Scheduled jobs", "Not supported by the MVP.", false, List.of())),
-                negativeBase.blockers(), negativeBase.dependencies());
+                List.of(new UnsupportedRequirement("No login, external models, downloaded images, external services, or network calls.",
+                        "These capabilities are not supported.", true,
+                        List.of("constraint:No login, external models, downloaded images, external services, or network calls."))),
+                List.of("No login, external models, downloaded images, external services, or network calls."), negativeBase.dependencies());
 
         ImplementationPlan cleaned = validator.completeSafeTraceabilityGaps(negative, invented);
 
         assertTrue(cleaned.unsupportedRequirements().isEmpty());
+        assertTrue(cleaned.blockers().isEmpty());
         assertEquals(cleaned, validator.validate(negative, cleaned));
     }
 
@@ -639,5 +683,20 @@ class PlanValidatorTest {
         assertTrue(error.getMessage().contains("GlassCount.amount"));
         assertTrue(error.getMessage().contains("unsupported type 'money-ish'"));
         assertTrue(error.getMessage().contains("Use string, integer, long, number, boolean, date, datetime, or uuid"));
+    }
+
+    private ImplementationPlan withOnlyCollectionGet(ImplementationPlan plan) {
+        ApiOperation collectionGet = plan.apiOperations().stream()
+                .filter(operation -> "GET".equals(operation.method()) && !operation.path().contains("{"))
+                .findFirst().orElseThrow();
+        java.util.LinkedHashSet<String> sources = new java.util.LinkedHashSet<>(collectionGet.sourceRequirementIds());
+        plan.apiOperations().stream().flatMap(operation -> operation.sourceRequirementIds().stream())
+                .filter(source -> source.startsWith("feature:")).forEach(sources::add);
+        List<String> criterionIds = plan.acceptanceCriteria().stream().map(AcceptanceCriterion::id).toList();
+        collectionGet = new ApiOperation(collectionGet.entity(), collectionGet.operation(), collectionGet.method(),
+                collectionGet.path(), collectionGet.description(), List.copyOf(sources), criterionIds);
+        return new ImplementationPlan(plan.schemaVersion(), plan.appName(), plan.purpose(), plan.sourceRequirementIds(),
+                plan.entities(), List.of(collectionGet), plan.pages(), plan.acceptanceCriteria(), plan.assumptions(),
+                plan.unsupportedRequirements(), plan.blockers(), plan.dependencies());
     }
 }

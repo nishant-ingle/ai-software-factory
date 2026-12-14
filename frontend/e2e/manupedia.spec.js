@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { createManupediaCatalog, writeManupediaCatalogMigration } from './fixtures/manupedia-catalog.js';
 import {
   expectConfirmedDraft,
   sendUserMessage,
@@ -53,18 +52,18 @@ test('creates and runs ManuPedia with local top-three cat-breed search', async (
   expect(completedRun.qualityReport.status, `Run ${runId} must pass generated-project quality checks.`).toBe('COMPLETED');
   expect(completedRun.artifact.available).toBe(true);
 
-  const catalog = createManupediaCatalog();
-  expect(catalog).toHaveLength(50);
-  expect(catalog.every((breed) => breed.photo.length <= 255)).toBeTruthy();
-  const app = await startGeneratedApp(runId, '/api/cat-breeds', {
-    prepareProject: (projectRoot) => writeManupediaCatalogMigration(projectRoot, catalog),
-  });
+  const app = await startGeneratedApp(runId, '/api/cat-breeds');
   try {
     const loaded = await request.get(`${app.apiURL}/api/cat-breeds`);
     expect(loaded.ok()).toBeTruthy();
     const loadedCatalog = await loaded.json();
-    expect(loadedCatalog).toHaveLength(50);
-    expect(new Set(loadedCatalog.map((breed) => breed.name))).toEqual(new Set(catalog.map((breed) => breed.name)));
+    expect(loadedCatalog.length).toBeGreaterThanOrEqual(50);
+    expect(loadedCatalog.length).toBeLessThanOrEqual(100);
+    expect(loadedCatalog.some((breed) => breed.name === 'Maine Coon')).toBeTruthy();
+    expect(loadedCatalog.some((breed) => breed.name === 'Norwegian Forest')).toBeTruthy();
+    expect(loadedCatalog.some((breed) => breed.name === 'Siberian')).toBeTruthy();
+    expect(loadedCatalog.every((breed) => ['name', 'photo', 'behavior', 'habitat', 'diet', 'nature', 'size', 'speciality']
+      .every((field) => String(breed[field] ?? '').trim()))).toBeTruthy();
 
     await page.goto(app.uiURL);
     await expect(page.getByRole('heading', { name: 'ManuPedia' })).toBeVisible();

@@ -20,10 +20,12 @@ public class QualityStageHandler implements GenerationStageHandler {
     private final Duration timeout;
     private final CommandCheckRunner runner;
     private final IntegrationCheckRunner integration;
+    private final GeneratedAppE2ERunner appE2E;
 
     public QualityStageHandler(ObjectMapper json, @Value("${factory.quality.check-timeout:PT5M}") Duration timeout) {
         this.json = json; this.timeout = timeout; this.runner = new CommandCheckRunner(timeout);
         this.integration = new IntegrationCheckRunner(json, timeout);
+        this.appE2E = new GeneratedAppE2ERunner(timeout);
     }
 
     @Override public Stage stage() { return Stage.QUALITY; }
@@ -33,6 +35,7 @@ public class QualityStageHandler implements GenerationStageHandler {
         check(workspace, "backend", "mvn -B test", Path.of("backend"), checks);
         check(workspace, "frontend", "npm run test:run", Path.of("frontend"), checks);
         checks.add(integration.run(workspace));
+        checks.add(appE2E.run(workspace));
         try {
             Path factoryDirectory = workspace.resolve(".factory").normalize();
             if (!factoryDirectory.startsWith(workspace.normalize()) || Files.isSymbolicLink(factoryDirectory)) throw new IOException("unsafe evidence directory");
@@ -44,16 +47,24 @@ public class QualityStageHandler implements GenerationStageHandler {
             return new StageResult(false, "Quality check results could not be saved: " + error.getMessage(), null, "Persist quality check evidence");
         }
         List<CommandCheckRunner.CheckResult> failed = checks.stream().filter(c -> c.status() != CommandCheckRunner.CheckStatus.PASS).toList();
-        if (failed.isEmpty()) return new StageResult(true, "Backend, frontend, and integration checks passed. Evidence: .factory/quality-checks.json", null, null);
+        if (failed.isEmpty()) return new StageResult(true, "Backend, frontend, integration, and generated-app browser E2E checks passed. Evidence: .factory/quality-checks.json", null, null);
         String details = failed.stream().map(c -> c.name() + " " + c.status() + ": " + c.summary() + "\n" + c.log()).reduce((a,b) -> a + "\n" + b).orElse("Unknown check failure");
+        String owner = repairOwner(failed);
+        return new StageResult(false, details.substring(0, Math.min(8000, details.length())), owner,
+                failed.stream().map(c -> c.name() + " (" + c.stage() + ")").reduce((a,b) -> a + ", " + b).orElse("Quality checks"));
+    }
+
+    static String repairOwner(List<CommandCheckRunner.CheckResult> failed) {
         java.util.Set<String> owners = failed.stream().map(c -> switch (c.name()) {
             case "backend" -> "BACKEND";
             case "frontend" -> "FRONTEND";
+            case "integration" -> IntegrationCheckRunner.owner(c.log());
+            case "generated-app-e2e" -> GeneratedAppE2ERunner.owner(c.log());
             default -> null;
-        }).collect(java.util.stream.Collectors.toSet());
-        String owner = owners.size() == 1 && !owners.contains(null) ? owners.iterator().next() : null;
-        return new StageResult(false, details.substring(0, Math.min(8000, details.length())), owner,
-                failed.stream().map(c -> c.name() + " (" + c.stage() + ")").reduce((a,b) -> a + ", " + b).orElse("Quality checks"));
+        }).filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        // Repair one owner at a time; the complete suite reruns after each repair, so a second
+        // independent frontend/backend defect is routed on the next bounded quality iteration.
+        return owners.contains("BACKEND") ? "BACKEND" : owners.contains("FRONTEND") ? "FRONTEND" : null;
     }
 
     private void check(Path root, String name, String command, Path relative, List<CommandCheckRunner.CheckResult> results) {

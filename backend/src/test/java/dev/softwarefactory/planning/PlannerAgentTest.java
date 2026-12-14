@@ -33,6 +33,9 @@ class PlannerAgentTest {
         assertTrue(capturedSystem.get().contains("test profile instructions"));
         assertTrue(capturedSystem.get().contains("test shared instructions"));
         assertTrue(capturedSystem.get().contains("Do not infer unrelated data or features"));
+        assertTrue(capturedSystem.get().contains("preserve every exact option name"));
+        assertTrue(capturedSystem.get().contains("For a confirmed one-page read-only catalog search or selector"));
+        assertTrue(capturedSystem.get().contains("Do not add POST, item GET, PUT, or DELETE routes"));
         assertTrue(capturedUser.get().contains("Track books I have read"));
         assertTrue(capturedUser.get().contains("feature:Add a book"));
     }

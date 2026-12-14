@@ -14,6 +14,8 @@ The E8 pre-flight check assesses the complete confirmed request before test auth
 
 The Temporal workflow runs planning, test authoring, workspace setup, backend generation, frontend generation, and quality checks in order. When checks fail, the factory can make a limited number of targeted repairs and rerun checks. A run is marked complete only when its required automated checks pass. Automated checks cannot guarantee that an app has no bugs; review and try the generated app yourself.
 
+Quality checks include Playwright journeys authored from the generated app's confirmed features. The factory starts the generated backend and frontend on isolated ports, runs happy, relevant negative, and multi-step browser scenarios against that app, and saves reports and failure media under `.factory/app-e2e-results/`. Application failures feed into the existing bounded backend/frontend repair loop; setup failures are reported separately.
+
 ![Agent workflow](./docs/agent-workflow.svg)
 
 ## Requirements
@@ -157,7 +159,7 @@ The CRUD template has its own frontend and backend checks under `templates/crud-
 
 ## Browser end-to-end acceptance
 
-The Playwright suite uses Chromium to operate the actual UI and API. `frontend/e2e/factory-journey.spec.js` checks draft recovery, multi-revision handoff, and twelve additional app prompts across CRUD domains. `frontend/e2e/manupedia.spec.js` creates a local cat-breed search app, then starts the generated Spring Boot and React apps and checks the search results in the browser. The ManuPedia scenario uses the configured live LLM provider and one full generation run, so it takes longer and consumes model/build resources than the unit suites.
+The Playwright suite uses Chromium to operate the actual UI and API. `frontend/e2e/factory-journey.spec.js` checks draft recovery, multi-revision handoff, and twelve additional app prompts across CRUD domains. `frontend/e2e/manupedia.spec.js` creates a local cat-breed search app, then starts the generated Spring Boot and React apps and checks the search results in the browser. The [E9 generated-app E2E journey](docs/epics/E9-generated-app-e2e/journey.md) describes the generated-project checks, repair flow, and passing evidence. The ManuPedia scenario uses the configured live LLM provider and one full generation run, so it takes longer and consumes model/build resources than the unit suites.
 
 Start Temporal and the API as described above. For safe repeatable runs, use a temporary `FACTORY_DB_URL` and `FACTORY_WORKSPACE_ROOT`, and a disposable Temporal dev database. Then install the browser and run:
 

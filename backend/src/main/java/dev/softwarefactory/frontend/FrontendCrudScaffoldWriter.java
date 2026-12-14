@@ -7,11 +7,13 @@ import dev.softwarefactory.backend.BackendNames;
 import dev.softwarefactory.planning.ImplementationPlan;
 import dev.softwarefactory.planning.ImplementationPlan.ApiOperation;
 import dev.softwarefactory.planning.ImplementationPlan.PlannedEntity;
+import dev.softwarefactory.planning.ReadOnlyCollectionPlanClassifier;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -36,6 +38,7 @@ public class FrontendCrudScaffoldWriter {
                 || !apiContract.path("paths").isObject()) {
             throw new IllegalArgumentException("Frontend scaffold requires a valid plan, pages, entities, and API contract.");
         }
+        boolean readOnlyCollection = ReadOnlyCollectionPlanClassifier.matches(plan);
         List<Map<String, Object>> entities = new ArrayList<>();
         for (PlannedEntity entity : plan.entities()) {
             if (entity == null || entity.fields() == null || entity.fields().isEmpty()) {
@@ -52,9 +55,12 @@ public class FrontendCrudScaffoldWriter {
                 JsonNode contractOperation = apiContract.path("paths").path(operation.path()).path(operation.method().toLowerCase(Locale.ROOT));
                 if (!contractOperation.isObject()) throw new IllegalArgumentException("A planned frontend operation is missing from the shared API contract.");
             }
-            if (!operations.keySet().containsAll(List.of("list", "get", "create", "update", "delete"))) {
-                throw new IllegalArgumentException("The shared plan must include list, get, create, update, and delete operations for "
-                        + entity.name() + ".");
+            Set<String> requiredOperations = readOnlyCollection ? Set.of("list")
+                    : Set.of("list", "get", "create", "update", "delete");
+            if (!operations.keySet().equals(requiredOperations)) {
+                throw new IllegalArgumentException(readOnlyCollection
+                        ? "A read-only search or selector plan must include only one collection GET operation for " + entity.name() + "."
+                        : "The shared plan must include list, get, create, update, and delete operations for " + entity.name() + ".");
             }
             List<Map<String, Object>> fields = entity.fields().stream().map(field -> Map.<String, Object>of(
                     "name", field.name(), "label", label(field.name()), "type", BackendNames.normalizeType(field.type()),
@@ -62,7 +68,7 @@ public class FrontendCrudScaffoldWriter {
             entities.add(Map.of("name", entity.name(), "label", entity.name(), "plural", plural(entity.name()),
                     "fields", fields, "operations", operations));
         }
-        boolean searchOnly = plan.pages().size() == 1 && plan.entities().size() == 1
+        boolean searchOnly = readOnlyCollection && plan.pages().size() == 1 && plan.entities().size() == 1
                 && Pattern.compile("(?i)\\b(search|lookup|recommend)\\b")
                         .matcher(plan.pages().getFirst().name() + " " + plan.pages().getFirst().description()).find();
         String selectionDescription = plan.appName() + " " + plan.purpose() + " "
@@ -70,7 +76,7 @@ public class FrontendCrudScaffoldWriter {
                         .collect(java.util.stream.Collectors.joining(" ")) + " "
                 + plan.acceptanceCriteria().stream().map(ImplementationPlan.AcceptanceCriterion::description)
                         .collect(java.util.stream.Collectors.joining(" "));
-        boolean selectionOnly = plan.pages().size() == 1 && plan.entities().size() == 1
+        boolean selectionOnly = readOnlyCollection && plan.pages().size() == 1 && plan.entities().size() == 1
                 && Pattern.compile("(?i)\\b(select|selection|selector|choose|choice|pick)\\b").matcher(selectionDescription).find()
                 && !Pattern.compile("(?i)\\b(add|create|edit|update|delete) (?:a |an |the )?(?:record|figure|item|entity)s?\\b")
                         .matcher(plan.pages().getFirst().name() + " " + plan.pages().getFirst().description()).find();

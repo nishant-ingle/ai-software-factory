@@ -32,6 +32,8 @@ The requirement-gatherer owns the conversation and draft requirements. The plann
 
 Follow test-first sequencing: the tester derives tests from the validated plan and API contract before implementation agents start. Backend-dev and frontend-dev implement against those tests. The tester then runs the checks and reports evidence; only the tester/quality workflow decides acceptance.
 
+E9 specifies generated-app E2E verification in `docs/epics/E9-generated-app-e2e/stories.md`. Every app's authored Playwright suite must run against the generated backend and frontend, including feature happy paths, relevant negative paths, and multi-step journeys. A run cannot complete while these tests fail; route evidenced backend or frontend defects through the existing bounded repair loop, and keep infrastructure failures distinct.
+
 The concurrency limit is worker capacity, not a cap on submissions or workflow records. Additional confirmed runs may queue and must not share run workspaces.
 
 ## Backlog location and use

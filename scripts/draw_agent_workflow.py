@@ -71,7 +71,7 @@ svg = [
     box(390, 980, 460, 74, "E3B-S1 · workspace setup", "Versioned CRUD template · install test harnesses · preserve E3A tests", "#fff8e6", "#bd8b16"),
     box(390, 1080, 460, 80, "E3B · backend-dev", "Spring Boot API · shared contract · migrations", "#eaf6ef", "#43885b"),
     box(390, 1180, 460, 80, "E3B · frontend-dev", "React screens · forms · API integration", "#eaf6ef", "#43885b"),
-    box(390, 1280, 460, 80, "E4 · tester · execute checks", "Build · tests · API integration · acceptance", "#f2edff", "#7554ad"),
+    box(390, 1280, 460, 80, "E4 / E9 · run generated app journeys", "Build · unit · integration · Playwright feature E2E", "#f2edff", "#7554ad"),
     arrow(620, 600, 620, 650, color="#43885b", label="Yes", label_x=650, label_y=628),
     arrow(850, 693, 900, 693, color="#c45b42", label="Blocked", label_x=875, label_y=676),
     arrow(620, 736, 620, 775, color="#43885b", label="Ready", label_x=665, label_y=762),

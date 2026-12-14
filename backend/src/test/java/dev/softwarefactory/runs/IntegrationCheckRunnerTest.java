@@ -1,6 +1,8 @@
 package dev.softwarefactory.runs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,6 +14,42 @@ import org.junit.jupiter.api.io.TempDir;
 
 class IntegrationCheckRunnerTest {
     @TempDir Path temp;
+
+    @Test void identifiesSinglePageCatalogSearchAndSelectorPlansAsReadOnlyJourneys() throws Exception {
+        var json = new ObjectMapper();
+        assertTrue(IntegrationCheckRunner.isReadOnlyCollectionPlan(json.readTree("""
+                {"pages":[{"name":"Search breeds","description":"Search the local cat catalog"}],
+                 "entities":[{"name":"CatBreed"}],
+                 "apiOperations":[{"method":"GET","path":"/api/cat-breeds"}]}
+                """)));
+        assertTrue(IntegrationCheckRunner.isReadOnlyCollectionPlan(json.readTree("""
+                {"pages":[{"name":"Figure Selector","description":"Choose a figure"}],
+                 "entities":[{"name":"SupportedFigure"}],
+                 "apiOperations":[{"method":"GET","path":"/api/supported-figures"}]}
+                """)));
+        assertTrue(!IntegrationCheckRunner.isReadOnlyCollectionPlan(json.readTree("""
+                {"pages":[{"name":"Books","description":"Manage the book list"},
+                           {"name":"Book details","description":"Edit a book"}],
+                 "entities":[{"name":"Book"}],
+                 "apiOperations":[{"method":"GET","path":"/api/books"}]}
+                """)));
+        assertFalse(IntegrationCheckRunner.isReadOnlyCollectionPlan(json.readTree("""
+                {"pages":[{"name":"Books","description":"One simple Books page with a list and add/edit form."}],
+                 "entities":[{"name":"Book"}],
+                 "apiOperations":[{"method":"GET","path":"/api/books"}]}
+                """)));
+        assertFalse(IntegrationCheckRunner.isReadOnlyCollectionPlan(json.readTree("""
+                {"pages":[{"name":"Books","description":"Manage the book list"}],
+                 "entities":[{"name":"Book"}],
+                 "apiOperations":[{"method":"GET","path":"/api/books"}]}
+                """)));
+    }
+
+    @Test void classifiesIntegrationEvidenceForTheOwningDeveloper() {
+        assertEquals("BACKEND", IntegrationCheckRunner.owner("BACKEND: supported figures must be preloaded"));
+        assertEquals("FRONTEND", IntegrationCheckRunner.owner("Frontend API client operation manifest is missing"));
+        assertNull(IntegrationCheckRunner.owner("Playwright browser executable is missing"));
+    }
 
     @Test void runsFrontendAndBackendThenExercisesContractCrudAndCleansUp() throws Exception {
         Path workspace = temp.resolve("app");
@@ -62,6 +100,50 @@ class IntegrationCheckRunnerTest {
         int frontendPort = Integer.parseInt(result.log().replaceAll("(?s).*Frontend Vite server reported ready on port (\\d+).*", "$1"));
         Thread.sleep(250);
         assertTrue(!connects(backendPort) && !connects(frontendPort), "Both local processes must be stopped after the smoke flow.");
+    }
+
+    @Test void runsReadOnlyCollectionContractWithoutRequiringCrudRoutes() throws Exception {
+        Path workspace = temp.resolve("read-only-app");
+        Path backend = workspace.resolve("backend");
+        Path frontend = workspace.resolve("frontend");
+        Files.createDirectories(backend.resolve("src/main/java/generated/app"));
+        Files.createDirectories(frontend.resolve("src"));
+        Path template = Path.of("../templates/crud-app").toAbsolutePath().normalize();
+        copyTree(template.resolve("backend"), backend);
+        copyTree(template.resolve("frontend"), frontend);
+        Files.createSymbolicLink(frontend.resolve("node_modules"), Path.of("../frontend/node_modules").toAbsolutePath().normalize());
+        Files.createDirectories(workspace.resolve(".factory"));
+        var objectMapper = new ObjectMapper();
+        var contract = objectMapper.readTree("""
+                {"openapi":"3.0.3","paths":{"/api/supported-figures":{"get":{}}},"components":{"schemas":{}}}
+                """);
+        Files.writeString(workspace.resolve(".factory/api-contract.json"), objectMapper.writeValueAsString(contract));
+        Files.writeString(workspace.resolve(".factory/plan.json"), """
+                {"pages":[{"name":"Figure Selector","description":"Choose a supported figure"}],
+                 "entities":[{"name":"SupportedFigure"}],
+                 "apiOperations":[{"method":"GET","path":"/api/supported-figures"}],
+                 "acceptanceCriteria":[{"description":"Selection starts a local animation"}]}
+                """);
+        Files.writeString(frontend.resolve("src/api.js"), new dev.softwarefactory.frontend.FrontendApiClientWriter(objectMapper).create(contract));
+        Files.writeString(backend.resolve("src/main/java/generated/app/SupportedFigureController.java"), """
+                package generated.app;
+                import java.util.List;
+                import java.util.Map;
+                import org.springframework.web.bind.annotation.GetMapping;
+                import org.springframework.web.bind.annotation.RestController;
+                @RestController
+                class SupportedFigureController {
+                  @GetMapping("/api/supported-figures")
+                  List<Map<String, Object>> list() {
+                    return List.of(Map.of("id", 1, "name", "Horse"), Map.of("id", 2, "name", "Dog"), Map.of("id", 3, "name", "Cat"));
+                  }
+                }
+                """);
+
+        var result = new IntegrationCheckRunner(objectMapper, Duration.ofSeconds(60)).run(workspace);
+
+        assertEquals(CommandCheckRunner.CheckStatus.PASS, result.status(), result.log());
+        assertTrue(result.log().contains("frontend api client read-only collection journey passed"));
     }
 
     private void copyTree(Path source, Path target) throws Exception {

@@ -2,6 +2,7 @@ package dev.softwarefactory.runs;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.softwarefactory.planning.ReadOnlyCollectionPlanClassifier;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -19,7 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Starts the generated app pair locally and exercises one contract-derived CRUD path. */
+/** Starts the generated app pair locally and exercises a CRUD or read-only collection path. */
 public class IntegrationCheckRunner {
     private static final Pattern ITEM_ROUTE = Pattern.compile("^(.+)/\\{([^{}]+)}$");
     private final ObjectMapper json;
@@ -31,7 +32,7 @@ public class IntegrationCheckRunner {
         long start = System.nanoTime();
         Process backend = null, frontend = null;
         List<String> log = new ArrayList<>();
-        String command = "mvn spring-boot:run + npm run dev; contract-driven HTTP CRUD smoke";
+        String command = "mvn spring-boot:run + npm run dev; contract-driven HTTP app smoke";
         try {
             Path root = workspace.toRealPath();
             Path evidence = root.resolve(".factory");
@@ -43,7 +44,8 @@ public class IntegrationCheckRunner {
                 return result(command, CommandCheckRunner.CheckStatus.NOT_RUN, -1, start, "Generated backend, frontend, or shared API contract is missing.");
             }
             JsonNode contract = json.readTree(contractPath.toFile());
-            Operations operations = operations(contract);
+            boolean readOnlyCollection = isReadOnlyCollectionPlan(root);
+            Operations operations = readOnlyCollection ? readOnlyOperations(contract) : operations(contract);
             verifyFrontendClient(root, contract);
             int backendPort = freePort(), frontendPort = freePort();
             String isolatedDb = "jdbc:h2:mem:factory_quality_" + java.util.UUID.randomUUID().toString().replace("-", "") + ";DB_CLOSE_DELAY=-1";
@@ -61,8 +63,13 @@ public class IntegrationCheckRunner {
                             .directory(frontendDir.toFile()).redirectErrorStream(true).redirectOutput(frontendLog.toFile())).start();
             awaitFrontend(frontend, frontendLog, frontendPort);
             log.add("Frontend Vite server reported ready on port " + frontendPort + "; its generated API operation manifest matches the shared contract.");
-            exerciseCrudWithFrontendClient(root, backendBase, operations, contract, log);
-            log.add("Backend and frontend processes remained healthy during CRUD verification.");
+            if (readOnlyCollection) {
+                exerciseReadOnlyCollectionWithFrontendClient(root, backendBase, operations, contract, log);
+                log.add("Backend and frontend processes remained healthy during read-only collection verification.");
+            } else {
+                exerciseCrudWithFrontendClient(root, backendBase, operations, contract, log);
+                log.add("Backend and frontend processes remained healthy during CRUD verification.");
+            }
             log.add("Service logs: .factory/integration-backend.log and .factory/integration-frontend.log");
             return result(command, CommandCheckRunner.CheckStatus.PASS, 0, start, String.join("\n", log));
         } catch (Exception error) {
@@ -93,6 +100,45 @@ public class IntegrationCheckRunner {
             }
         }
         throw new IOException("API contract has no complete collection and item CRUD route set.");
+    }
+
+    private Operations readOnlyOperations(JsonNode contract) throws IOException {
+        JsonNode paths = contract.path("paths");
+        if (!"3.0.3".equals(contract.path("openapi").asText()) || !paths.isObject()) {
+            throw new IOException("Shared OpenAPI contract is invalid.");
+        }
+        String collection = null;
+        for (var path : paths.properties()) {
+            JsonNode pathOperations = path.getValue();
+            if (pathOperations.size() != 1 || !pathOperations.has("get") || path.getKey().contains("{")) {
+                throw new IOException("Read-only search and selector contracts may contain only one collection GET operation.");
+            }
+            if (collection != null) throw new IOException("Read-only search and selector contracts must expose one collection route.");
+            collection = path.getKey();
+        }
+        if (collection == null) throw new IOException("Read-only contract has no collection GET operation.");
+        return new Operations(collection, "", "", "");
+    }
+
+    private boolean isReadOnlyCollectionPlan(Path root) throws IOException {
+        Path planPath = root.resolve(".factory/plan.json");
+        if (!Files.isRegularFile(planPath)) return false;
+        return isReadOnlyCollectionPlan(json.readTree(planPath.toFile()));
+    }
+
+    static boolean isReadOnlyCollectionPlan(JsonNode plan) {
+        return ReadOnlyCollectionPlanClassifier.matches(plan);
+    }
+
+    static String owner(String log) {
+        String value = log == null ? "" : log.toLowerCase(java.util.Locale.ROOT);
+        if (value.contains("backend:") || value.contains("backend readiness")
+                || value.contains("backend process exited") || value.contains("backend returned http 5")
+                || value.contains("bad sql grammar") || value.contains("table not found")) return "BACKEND";
+        if (value.contains("frontend api client operation manifest")
+                || value.contains("generated frontend api client is missing")
+                || value.contains("frontend source") || value.contains("vite server reported")) return "FRONTEND";
+        return null;
     }
 
     private void verifyFrontendClient(Path root, JsonNode contract) throws IOException {
@@ -157,6 +203,40 @@ public class IntegrationCheckRunner {
         if (!finished) stop(process);
         String output = capture.read();
         if (!finished || process.exitValue() != 0) throw new IOException("Frontend API client CRUD smoke failed: " + output);
+        log.add(output.trim() + " against backend with isolated in-memory H2 data.");
+    }
+
+    private void exerciseReadOnlyCollectionWithFrontendClient(Path root, String base, Operations ops,
+            JsonNode contract, List<String> log) throws Exception {
+        var clientOperations = new java.util.TreeSet<String>();
+        contract.path("paths").properties().forEach(path -> path.getValue().properties().forEach(method ->
+                clientOperations.add(method.getKey().toUpperCase(java.util.Locale.ROOT) + " " + path.getKey())));
+        String program = """
+                const api = await import('./integration-api-client.mjs');
+                const operations = JSON.parse(process.env.FACTORY_QUALITY_OPERATIONS);
+                const collection = process.env.FACTORY_QUALITY_COLLECTION;
+                if (JSON.stringify(api.API_OPERATIONS.map(x => x.method + ' ' + x.path).sort()) !== JSON.stringify(operations))
+                  throw new Error('Frontend API client manifest differs from OpenAPI.');
+                const records = await api.apiRequest('GET', collection);
+                if (!Array.isArray(records) || records.length === 0)
+                  throw new Error('BACKEND: read-only collection GET must return a non-empty local list.');
+                console.log('frontend api client read-only collection journey passed');
+                """;
+        Path smoke = root.resolve(".factory/integration-api-smoke.mjs");
+        String apiSource = Files.readString(root.resolve("frontend/src/api.js"))
+                .replace("import.meta.env.VITE_API_BASE_URL ?? ''", json.writeValueAsString(base));
+        Files.writeString(root.resolve(".factory/integration-api-client.mjs"), apiSource);
+        Files.writeString(smoke, program);
+        ProcessBuilder builder = GeneratedProcessEnvironment.removeSecrets(
+                new ProcessBuilder("node", smoke.toString()).directory(root.resolve(".factory").toFile()).redirectErrorStream(true));
+        builder.environment().put("FACTORY_QUALITY_OPERATIONS", json.writeValueAsString(clientOperations));
+        builder.environment().put("FACTORY_QUALITY_COLLECTION", ops.collection);
+        Process process = builder.start();
+        CompletableFutureCapture capture = new CompletableFutureCapture(process);
+        boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        if (!finished) stop(process);
+        String output = capture.read();
+        if (!finished || process.exitValue() != 0) throw new IOException("Frontend API client read-only smoke failed: " + output);
         log.add(output.trim() + " against backend with isolated in-memory H2 data.");
     }
 
@@ -232,7 +312,7 @@ public class IntegrationCheckRunner {
     private CommandCheckRunner.CheckResult result(String command, CommandCheckRunner.CheckStatus status, int exit, long start, String detail) {
         return new CommandCheckRunner.CheckResult("integration", "QUALITY", command, status, exit,
                 Duration.ofNanos(System.nanoTime() - start).toMillis(), detail, detail.length() > 32_000,
-                status == CommandCheckRunner.CheckStatus.PASS ? "Backend/frontend integration CRUD smoke passed" : detail.substring(0, Math.min(500, detail.length())));
+                status == CommandCheckRunner.CheckStatus.PASS ? "Backend/frontend contract smoke passed" : detail.substring(0, Math.min(500, detail.length())));
     }
     private record Operations(String collection, String item, String idParameter, String schemaRef) {}
 }

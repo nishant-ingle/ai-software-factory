@@ -221,7 +221,7 @@ public class PlanValidator {
             validateRefs(dependency.sourceRequirementIds(), expectedSources, "plan dependency '" + dependency.description() + "'");
             require(!dependency.sourceRequirementIds().isEmpty(), "Every plan dependency must cite a confirmed requirement.");
         }
-        validateCrudPaths(plannedEntities, crudPaths);
+        validateCrudPaths(plannedEntities, crudPaths, ReadOnlyCollectionPlanClassifier.matches(draft, plan));
         return plan;
     }
 
@@ -236,6 +236,8 @@ public class PlanValidator {
                 catalog.stream().map(SourceRequirement::id).toList());
         List<UnsupportedRequirement> unsupportedRequirements = repairUnsupportedSourceRefs(
                 plan.unsupportedRequirements(), catalog);
+        List<String> blockers = safe(plan.blockers()).stream()
+                .filter(blocker -> !isNegatedConstraintDescription(blocker, catalog)).toList();
 
         List<PlannedEntity> entities = new ArrayList<>();
         for (PlannedEntity entity : plan.entities()) {
@@ -485,7 +487,7 @@ public class PlanValidator {
         }
         return new ImplementationPlan(plan.schemaVersion(), plan.appName(), plan.purpose(), rootSources,
                 entities, operations, pages, criteria, plan.assumptions(), unsupportedRequirements,
-                plan.blockers(), dependencies);
+                blockers, dependencies);
     }
 
     /** Repairs a common model mix-up: source IDs such as screen:List books are not criterion IDs. */
@@ -713,10 +715,7 @@ public class PlanValidator {
         if (requirements == null) return null;
         List<UnsupportedRequirement> repaired = new ArrayList<>();
         for (UnsupportedRequirement requirement : requirements) {
-            if (requirement == null || !safe(requirement.sourceRequirementIds()).isEmpty()) {
-                repaired.add(requirement);
-                continue;
-            }
+            if (requirement == null) continue;
             Set<String> requirementCapabilities = unsupportedCapabilities(requirement.requirement());
             Set<String> refs = new LinkedHashSet<>();
             for (SourceRequirement source : catalog) {
@@ -727,15 +726,28 @@ public class PlanValidator {
                 if (authenticationMatch || sourceCapabilities.stream().anyMatch(requirementCapabilities::contains))
                     refs.add(source.id());
             }
+            if (refs.isEmpty() && safe(requirement.sourceRequirementIds()).isEmpty()) {
+                // A missing source link can be repaired only from positively requested needs.
+                // In particular, a negative constraint such as "no login" is not an unsupported need.
+                continue;
+            }
             if (!refs.isEmpty()) {
                 repaired.add(new UnsupportedRequirement(requirement.requirement(), requirement.reason(),
                         requirement.blocking(), List.copyOf(refs)));
             }
-            // A source-less unsupported item that matches no confirmed unsupported need is a
-            // planner invention (often a negated constraint); omit it and let validation check
-            // that every positively requested unsupported capability is still reported.
+            // Even when the model attached source IDs, trust only a positively requested,
+            // capability-matching source. This removes false positives linked to constraints
+            // like "no login" while retaining any matching positive requirement.
         }
         return repaired;
+    }
+
+    private boolean isNegatedConstraintDescription(String candidate, List<SourceRequirement> catalog) {
+        String normalizedCandidate = canonical(candidate).replaceFirst("^constraint:\\s*", "");
+        return catalog.stream().filter(source -> source.id().startsWith("constraint:"))
+                .filter(source -> !containsUnsupportedNeed(source.description()))
+                .map(source -> canonical(source.description()).replaceFirst("^constraint:\\s*", ""))
+                .anyMatch(normalizedCandidate::equals);
     }
 
     private Set<String> unsupportedCapabilities(String description) {
@@ -833,7 +845,18 @@ public class PlanValidator {
         };
     }
 
-    private void validateCrudPaths(List<PlannedEntity> entities, Map<String, Map<String, String>> pathsByEntity) {
+    private void validateCrudPaths(List<PlannedEntity> entities, Map<String, Map<String, String>> pathsByEntity,
+            boolean readOnlyCollection) {
+        if (readOnlyCollection) {
+            require(entities.size() == 1, "A single-page read-only search or selector must use one collection entity.");
+            for (PlannedEntity entity : entities) {
+                Map<String, String> paths = pathsByEntity.getOrDefault(canonical(entity.name()), Map.of());
+                require(paths.keySet().equals(Set.of("list")), "Read-only entity '" + entity.name()
+                        + "' must expose only one collection GET operation.");
+                require(!hasPathParameter(paths.get("list")), "Read-only collection GET cannot use an item identifier path.");
+            }
+            return;
+        }
         for (PlannedEntity entity : entities) {
             Map<String, String> paths = pathsByEntity.getOrDefault(canonical(entity.name()), Map.of());
             require(paths.keySet().equals(CRUD_OPERATIONS), "Entity '" + entity.name()

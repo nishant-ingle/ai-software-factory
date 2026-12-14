@@ -106,6 +106,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
    new dev.softwarefactory.runs.RunContracts.StageResult(true,"Plan saved",null,null));
   stageActivities.finishRun(runUuid);
   mvc.perform(get("/api/runs/"+runId)).andExpect(status().isOk()).andExpect(jsonPath("$.run.status").value("COMPLETED"))
-   .andExpect(jsonPath("$.stages.length()").value(6)).andExpect(jsonPath("$.stages[0].status").value("COMPLETED"));
+   .andExpect(jsonPath("$.stages.length()").value(7)).andExpect(jsonPath("$.stages[1].stage").value("PLAN"))
+   .andExpect(jsonPath("$.stages[1].status").value("COMPLETED"));
  }
 }

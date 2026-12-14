@@ -41,6 +41,18 @@ class BackendSourceValidatorTest {
     }
 
     @Test
+    void rejectsDuplicateHttpMethodAndPathEvenWhenTheSetOfRoutesLooksCorrect() {
+        var source = new LinkedHashMap<>(GeneratedBookFixture.generatedFiles());
+        String path = "backend/src/main/java/generated/app/book/BookController.java";
+        source.put(path, source.get(path).replace("\n}", "\n    @PostMapping\n    public void preload(@RequestBody java.util.List<BookRequest> books) {}\n}\n"));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> validator.validateComplete(GeneratedBookFixture.plan(), source));
+
+        assertTrue(error.getMessage().contains("mappings must exactly match"));
+    }
+
+    @Test
     void requiresAValidationConstraintOnEveryPlannedRequestField() {
         var source = new LinkedHashMap<>(GeneratedBookFixture.generatedFiles());
         String path = "backend/src/main/java/generated/app/book/BookRequest.java";
@@ -59,6 +71,20 @@ class BackendSourceValidatorTest {
                         "package generated.app; class ApiSecret { String key = \\\"sk-abcdefghijklmnopqrstuvwxyz0123456789\\\"; }"))));
         assertThrows(IllegalArgumentException.class, () -> validator.validateDelta(List.of(
                 new BackendGeneration.GeneratedFile(BackendSourceValidator.MIGRATION, "-- sk-abcdefghijklmnopqrstuvwxyz0123456789"))));
+    }
+
+    @Test
+    void rejectsStartupConfigurationEmbeddedInAgentServiceOutput() {
+        String service = "package generated.app.book;\n"
+                + "import org.springframework.stereotype.Service;\n"
+                + "import org.springframework.context.annotation.Bean;\n"
+                + "@Service class BookService {}\n"
+                + "@Configuration class DataLoader { @Bean public void loadInitialData() {} }\n";
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> validator.validateDelta(List.of(
+                new BackendGeneration.GeneratedFile("backend/src/main/java/generated/app/book/BookService.java", service))));
+
+        assertTrue(error.getMessage().contains("must not declare startup configuration"));
     }
 
     @Test

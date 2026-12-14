@@ -66,6 +66,38 @@ class RunArtifactServiceTest {
     }
 
     @Test
+    void browserEvidenceDownloadContainsReportAndFailureMediaWithoutEscapingWorkspace() throws Exception {
+        try (HikariDataSource source=database("e2e-evidence")) {
+            JdbcTemplate db=new JdbcTemplate(source);schema(source);UUID id=seed(db,"FAILED");
+            RunWorkspaceService workspaces=new RunWorkspaceService(temp.resolve("e2e-projects").toString());
+            Path root=workspaces.workspaceFor(id);
+            write(root,".factory/app-e2e-results/report.json","{\"status\":\"failed\"}");
+            write(root,".factory/app-e2e-results/test-results/failed/error-context.md","The search result button was missing.");
+            Path outside=temp.resolve("private-e2e.txt");Files.writeString(outside,"must not leak");
+            Files.createSymbolicLink(root.resolve(".factory/app-e2e-results/test-results/private.txt"),outside);
+            RunArtifactService artifacts=new RunArtifactService(db,workspaces,new ObjectMapper());
+
+            Map<String,String> entries=entries(artifacts.downloadAppE2EResults(id));
+
+            assertEquals("{\"status\":\"failed\"}",entries.get("app-e2e-results/report.json"));
+            assertEquals("The search result button was missing.",entries.get("app-e2e-results/test-results/failed/error-context.md"));
+            assertFalse(entries.containsKey("app-e2e-results/test-results/private.txt"));
+        }
+    }
+
+    @Test
+    void browserEvidenceDownloadRejectsMissingRunOrMissingEvidence() throws Exception {
+        try (HikariDataSource source=database("e2e-evidence-missing")) {
+            JdbcTemplate db=new JdbcTemplate(source);schema(source);UUID id=seed(db,"COMPLETED");
+            RunArtifactService artifacts=new RunArtifactService(db,
+                    new RunWorkspaceService(temp.resolve("e2e-empty-projects").toString()),new ObjectMapper());
+            ResponseStatusException missing=assertThrows(ResponseStatusException.class,
+                    ()->artifacts.downloadAppE2EResults(id));
+            assertEquals(HttpStatus.NOT_FOUND,missing.getStatusCode());
+        }
+    }
+
+    @Test
     void downloadRejectsActiveUnknownAndDifferentRunWorkspaces() throws Exception {
         try (HikariDataSource source=database("states")) {
             JdbcTemplate db=new JdbcTemplate(source);schema(source);UUID active=seed(db,"RUNNING"),done=seed(db,"COMPLETED");
