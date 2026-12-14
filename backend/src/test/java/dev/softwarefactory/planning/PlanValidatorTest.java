@@ -28,6 +28,20 @@ class PlanValidatorTest {
     }
 
     @Test
+    void rejectsPlanWithoutEntitiesBeforeOpenApiContractGeneration() {
+        RequirementDraft draft = PlanningFixtures.requirements();
+        ImplementationPlan valid = PlanningFixtures.plan(draft);
+        ImplementationPlan noEntities = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                valid.sourceRequirementIds(), List.of(), valid.apiOperations(), valid.pages(), valid.acceptanceCriteria(),
+                valid.assumptions(), valid.unsupportedRequirements(), valid.blockers(), valid.dependencies());
+
+        PlanningException error = assertThrows(PlanningException.class, () -> validator.validate(draft, noEntities));
+
+        assertTrue(error.getMessage().contains("at least one confirmed entity"));
+        assertFalse(error.retryable());
+    }
+
+    @Test
     void completesPartialRootSourcesAndAddsCriteriaForMappedConfirmedFeatures() {
         RequirementDraft draft = PlanningFixtures.requirements();
         ImplementationPlan valid = PlanningFixtures.plan(draft);

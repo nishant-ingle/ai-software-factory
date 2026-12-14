@@ -28,7 +28,7 @@ public class RunService {
     public RunService(JdbcTemplate db, RunWriteService writes, GenerationWorkflowStarter starter,
             @Value("${factory.temporal.activity-max-attempts:2}") int activityMaxAttempts,
             @Value("${factory.temporal.max-repairs:2}") int maxRepairs) {
-        this(db, writes, starter, new RunWorkspaceService("./output-projects"), new ObjectMapper(), activityMaxAttempts, maxRepairs);
+        this(db, writes, starter, new RunWorkspaceService("../output-projects"), new ObjectMapper(), activityMaxAttempts, maxRepairs);
     }
 
     @Autowired

@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 public class RunWorkspaceService {
     private final Path configuredRoot;
 
-    public RunWorkspaceService(@Value("${factory.workspace.root:./output-projects}") String root) {
+    public RunWorkspaceService(@Value("${factory.workspace.root:../output-projects}") String root) {
         this.configuredRoot = Path.of(root);
     }
 

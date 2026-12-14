@@ -2,6 +2,8 @@
 **/node_modules/
 **/dist/
 backend/data/
+/output-projects/
+backend/output-projects/
 *.mv.db
 *.trace.db
 .DS_Store

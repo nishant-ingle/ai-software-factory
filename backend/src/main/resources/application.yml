@@ -14,7 +14,7 @@ factory:
     provider: ${FACTORY_PLANNER_PROVIDER:${LLM_PROVIDER:ollama}}
     model: ${FACTORY_PLANNER_MODEL:${LLM_MODEL:llama3.2:3b}}
   workspace:
-    root: ${FACTORY_WORKSPACE_ROOT:./output-projects}
+    root: ${FACTORY_WORKSPACE_ROOT:../output-projects}
     template-root: ${FACTORY_TEMPLATE_ROOT:../templates/crud-app}
   backend:
     max-build-repairs: ${FACTORY_BACKEND_MAX_BUILD_REPAIRS:1}

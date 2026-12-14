@@ -85,6 +85,7 @@ public class PlanValidator {
         require(planSources.equals(expectedSources), missingOrExtra("sourceRequirementIds", expectedSources, planSources));
 
         List<PlannedEntity> plannedEntities = requiredList(plan.entities(), "entities");
+        require(!plannedEntities.isEmpty(), "A supported CRUD application must include every confirmed entity and at least one confirmed entity.");
         Map<String, PlannedEntity> entityByName = new HashMap<>();
         for (PlannedEntity entity : plannedEntities) {
             require(entity != null && nonblank(entity.name()), "Every planned entity must have a name.");

@@ -87,7 +87,7 @@ To stop the factory, press `Ctrl+C` in each terminal. Keep Temporal running whil
 
 4. Follow the run page as the factory plans the app, writes tests, generates the backend and frontend, and runs quality checks. Repairs are bounded by `FACTORY_MAX_REPAIRS` (default `2`). If a run fails, review its report; a partial project may still be downloadable.
 
-5. When files are ready, download the run-specific ZIP or inspect the local workspace. The generated app is stored under `backend/output-projects/<run-id>/` by default. Set `FACTORY_WORKSPACE_ROOT` to change the workspace root.
+5. When files are ready, download the run-specific ZIP or inspect the local workspace. The generated app is stored under `output-projects/<run-id>/` at the repository root by default. Set `FACTORY_WORKSPACE_ROOT` to change the workspace root.
 
 The current template supports CRUD apps. It does not implement real scheduled reminders, background timers, audio playback, file uploads, or other unsupported capabilities. Planning reports unsupported or blocking requests rather than silently pretending they work.
 
@@ -124,7 +124,7 @@ This clears the browser's active-session pointers; it does not delete saved requ
 ## Data locations and configuration
 
 - Requirements and run records: `backend/data/` by default (`FACTORY_DB_URL` changes the database URL).
-- Generated projects: `backend/output-projects/<run-id>/` by default (`FACTORY_WORKSPACE_ROOT` changes the root).
+- Generated projects: `output-projects/<run-id>/` at the repository root by default (`FACTORY_WORKSPACE_ROOT` changes the root).
 - Temporal local state: `temporal.db` in the repository root with the command above.
 - Agent profiles: [`agents/`](./agents/); shared instructions: [`AGENTS.md`](./AGENTS.md).
 - Epics and acceptance criteria: [`docs/epics/`](./docs/epics/README.md).
