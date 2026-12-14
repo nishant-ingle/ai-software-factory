@@ -26,8 +26,10 @@ public class BackendSourceValidator {
     private static final Pattern FIELD_ANNOTATION = Pattern.compile("@(?:NotNull|NotBlank|NotEmpty|Positive|PositiveOrZero|Email|Size)\\b"
             + "(?:\\s*\\([^)]*\\))?(?:\\s*@[A-Za-z_$][\\w.$]*(?:\\s*\\([^)]*\\))?)*"
             + "\\s+[A-Za-z_$][\\w.$<>?,\\[\\]]*\\s+");
-    private static final Pattern MAPPING = Pattern.compile("@(Get|Post|Put|Patch|Delete)Mapping\\s*(?:\\(\\s*(?:(?:value|path)\\s*=\\s*)?[\"']([^\"']*)[\"']\\s*\\))?");
-    private static final Pattern CLASS_MAPPING = Pattern.compile("@RequestMapping\\s*\\(\\s*(?:(?:value|path)\\s*=\\s*)?[\"']([^\"']*)[\"']");
+    private static final Pattern MAPPING = Pattern.compile("@(Get|Post|Put|Patch|Delete)Mapping\\b(?:\\s*\\(([^)]*)\\))?");
+    private static final Pattern REQUEST_MAPPING = Pattern.compile("@RequestMapping\\b(?:\\s*\\(([^)]*)\\))?");
+    private static final Pattern MAPPING_PATH = Pattern.compile(
+            "(?:^\\s*[\"']([^\"']*)[\"']|\\b(?:value|path)\\s*=\\s*[\"']([^\"']*)[\"'])");
 
     public List<BackendGeneration.GeneratedFile> validateDelta(List<BackendGeneration.GeneratedFile> files) {
         if (files == null || files.isEmpty() || files.size() > 40) {
@@ -69,11 +71,11 @@ public class BackendSourceValidator {
             }
             if (containsSecret(entry.getValue())) throw new IllegalArgumentException("Generated backend contains a credential-like secret.");
             if (entry.getKey().endsWith("Controller.java")) {
-                Matcher classMapping = CLASS_MAPPING.matcher(entry.getValue());
-                String prefix = classMapping.find() ? classMapping.group(1) : "";
+                Matcher classMapping = REQUEST_MAPPING.matcher(entry.getValue());
+                String prefix = classMapping.find() ? mappingPath(classMapping.group(1)) : "";
                 var mappings = MAPPING.matcher(entry.getValue());
                 while (mappings.find()) {
-                    String route = combinePath(prefix, mappings.group(2));
+                    String route = combinePath(prefix, mappingPath(mappings.group(2)));
                     actualMappings.add(mappings.group(1).toUpperCase(Locale.ROOT) + " " + route);
                 }
             }
@@ -119,7 +121,7 @@ public class BackendSourceValidator {
                         break;
                     }
                 }
-                if (!constrained) {
+                if (!field.optional() && !constrained) {
                     throw new IllegalArgumentException("Request DTO must validate planned input field '" + field.name() + "'.");
                 }
             }
@@ -172,6 +174,13 @@ public class BackendSourceValidator {
         if (base.isEmpty()) return relative.isEmpty() ? "/" : ensureLeadingSlash(relative);
         if (relative.isEmpty() || "/".equals(relative)) return ensureLeadingSlash(base);
         return ensureLeadingSlash(base.replaceAll("/+$", "") + "/" + relative.replaceAll("^/+", ""));
+    }
+
+    private String mappingPath(String arguments) {
+        if (arguments == null) return "";
+        Matcher path = MAPPING_PATH.matcher(arguments);
+        if (!path.find()) return "";
+        return path.group(1) == null ? path.group(2) : path.group(1);
     }
 
     private String ensureLeadingSlash(String path) {

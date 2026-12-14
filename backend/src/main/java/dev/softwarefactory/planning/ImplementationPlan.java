@@ -20,7 +20,11 @@ public record ImplementationPlan(
     public record PlannedEntity(String name, String description, List<PlannedField> fields,
             List<String> sourceRequirementIds) {}
 
-    public record PlannedField(String name, String type, List<String> sourceRequirementIds) {}
+    public record PlannedField(String name, String type, boolean optional, List<String> sourceRequirementIds) {
+        public PlannedField(String name, String type, List<String> sourceRequirementIds) {
+            this(name, type, false, sourceRequirementIds);
+        }
+    }
 
     public record ApiOperation(String entity, String operation, String method, String path, String description,
             List<String> sourceRequirementIds, List<String> acceptanceCriterionIds) {}

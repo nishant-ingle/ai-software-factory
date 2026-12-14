@@ -26,7 +26,8 @@ public class BackendMigrationWriter {
             for (PlannedField field : entity.fields()) {
                 String column = BackendNames.columnName(field.name());
                 if (!columns.add(column)) throw new IllegalArgumentException("Two planned fields map to the same SQL column.");
-                sql.append(",\n    ").append(column).append(' ').append(BackendNames.sqlType(field.type())).append(" NOT NULL");
+                sql.append(",\n    ").append(column).append(' ').append(BackendNames.sqlType(field.type()));
+                if (!field.optional()) sql.append(" NOT NULL");
             }
             sql.append("\n);\n");
         }

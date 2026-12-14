@@ -28,7 +28,7 @@ final class PlanningFixtures {
         List<String> allSources = validator.sourceRequirements(draft).stream().map(ImplementationPlan.SourceRequirement::id).toList();
         List<PlannedField> fields = new ArrayList<>();
         for (RequirementDraft.Field field : draft.entities().getFirst().fields()) {
-            fields.add(new PlannedField(field.name(), field.type(),
+            fields.add(new PlannedField(field.name(), field.type(), field.optional(),
                     List.of(PlanValidator.fieldId("Book", field.name()))));
         }
         List<AcceptanceCriterion> criteria = new ArrayList<>();

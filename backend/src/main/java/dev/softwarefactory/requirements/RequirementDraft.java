@@ -10,6 +10,8 @@ public record RequirementDraft(String appName, String purpose, List<String> user
   openQuestions=openQuestions==null?List.of():List.copyOf(openQuestions);
  }
  public record Entity(String name,List<Field> fields) { }
- public record Field(String name,String type) { }
+ public record Field(String name,String type,boolean optional) {
+  public Field(String name,String type) { this(name,type,false); }
+ }
  public static RequirementDraft empty() { return new RequirementDraft("","",List.of(),List.of(),List.of(),List.of(),"",List.of(),List.of(),List.of()); }
 }

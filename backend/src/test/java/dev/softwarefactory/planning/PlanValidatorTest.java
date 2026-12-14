@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.softwarefactory.planning.ImplementationPlan.AcceptanceCriterion;
 import dev.softwarefactory.planning.ImplementationPlan.ApiOperation;
 import dev.softwarefactory.planning.ImplementationPlan.Page;
+import dev.softwarefactory.planning.ImplementationPlan.UnsupportedRequirement;
 import dev.softwarefactory.requirements.RequirementDraft;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,304 @@ class PlanValidatorTest {
         assertEquals(1, plan.entities().size());
         assertEquals(2, plan.acceptanceCriteria().size());
         assertFalse(validator.hasBlockingRequirements(plan));
+    }
+
+    @Test
+    void completesPartialRootSourcesAndAddsCriteriaForMappedConfirmedFeatures() {
+        RequirementDraft draft = PlanningFixtures.requirements();
+        ImplementationPlan valid = PlanningFixtures.plan(draft);
+        List<AcceptanceCriterion> unlinkedCriteria = valid.acceptanceCriteria().stream()
+                .map(criterion -> new AcceptanceCriterion(criterion.id(), criterion.description(), List.of())).toList();
+        List<ApiOperation> unlinkedOperations = valid.apiOperations().stream()
+                .map(operation -> new ApiOperation(operation.entity(), operation.operation(), operation.method(), operation.path(),
+                        operation.description(), operation.sourceRequirementIds(), List.of())).toList();
+        List<Page> unlinkedPages = valid.pages().stream()
+                .map(page -> new Page(page.name(), page.description(),
+                        page.sourceRequirementIds().stream().filter(source -> !source.equals("entity:Book")).toList(), List.of())).toList();
+        ImplementationPlan partial = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                List.of("app:name", "app:purpose"), valid.entities(), unlinkedOperations, unlinkedPages,
+                unlinkedCriteria, valid.assumptions(), valid.unsupportedRequirements(), valid.blockers(), valid.dependencies());
+
+        ImplementationPlan completed = validator.completeSafeTraceabilityGaps(draft, partial);
+
+        assertEquals(validator.sourceRequirements(draft).stream().map(ImplementationPlan.SourceRequirement::id).toList(),
+                completed.sourceRequirementIds());
+        assertTrue(completed.acceptanceCriteria().stream().anyMatch(criterion ->
+                criterion.sourceRequirementIds().equals(List.of("feature:Add a book"))
+                        && criterion.id().startsWith("AC-TRACE-")));
+        assertTrue(completed.pages().stream().anyMatch(page -> page.sourceRequirementIds().contains("entity:Book")));
+    }
+
+    @Test
+    void mapsAnUnlinkedConfirmedSortFeatureToItsExistingCollectionApiAndListPage() {
+        RequirementDraft draft = new RequirementDraft("Garage manager", "Track vehicles in a garage",
+                List.of("Garage manager"),
+                List.of(new RequirementDraft.Entity("Vehicle", List.of(
+                        new RequirementDraft.Field("registrationNumber", "string")))),
+                List.of("Add a vehicle", "View vehicles", "Sort vehicles by registrationNumber"),
+                List.of("Vehicle list"), "None", List.of(), List.of(), List.of());
+        String addFeature = "feature:Add a vehicle";
+        String viewFeature = "feature:View vehicles";
+        String sortFeature = "feature:Sort vehicles by registrationNumber";
+        List<AcceptanceCriterion> criteria = List.of(
+                new AcceptanceCriterion("AC-ADD", "A manager can add a vehicle.", List.of(addFeature, "user:Garage manager")),
+                new AcceptanceCriterion("AC-VIEW", "A manager can view vehicles.",
+                        List.of(viewFeature, "screen:Vehicle list", "entity:Vehicle")));
+        List<ApiOperation> operations = List.of(
+                new ApiOperation("Vehicle", "Create vehicle", "POST", "/api/vehicles", "Add a vehicle",
+                        List.of("entity:Vehicle", addFeature), List.of("AC-ADD")),
+                new ApiOperation("Vehicle", "List vehicles", "GET", "/api/vehicles", "View vehicles",
+                        List.of("entity:Vehicle", viewFeature), List.of("AC-VIEW")),
+                new ApiOperation("Vehicle", "Get vehicle", "GET", "/api/vehicles/{vehicleId}", "View a vehicle",
+                        List.of("entity:Vehicle", viewFeature), List.of("AC-VIEW")),
+                new ApiOperation("Vehicle", "Update vehicle", "PUT", "/api/vehicles/{vehicleId}", "Update a vehicle",
+                        List.of("entity:Vehicle", addFeature), List.of("AC-ADD")),
+                new ApiOperation("Vehicle", "Delete vehicle", "DELETE", "/api/vehicles/{vehicleId}", "Delete a vehicle",
+                        List.of("entity:Vehicle", addFeature), List.of("AC-ADD")));
+        List<Page> pages = List.of(
+                new Page("Vehicle entry", "Form for adding a vehicle", List.of("entity:Vehicle", addFeature), List.of("AC-ADD")),
+                new Page("Vehicle list", "List all vehicles", List.of("entity:Vehicle", viewFeature, "screen:Vehicle list"),
+                        List.of("AC-VIEW")));
+        List<ImplementationPlan.PlannedField> fields = List.of(new ImplementationPlan.PlannedField(
+                "registrationNumber", "string", false, List.of(PlanValidator.fieldId("Vehicle", "registrationNumber"))));
+        List<String> allSources = validator.sourceRequirements(draft).stream()
+                .map(ImplementationPlan.SourceRequirement::id).toList();
+        ImplementationPlan partial = new ImplementationPlan("1.0", draft.appName(), draft.purpose(), allSources,
+                List.of(new ImplementationPlan.PlannedEntity("Vehicle", "A vehicle in the garage", fields,
+                        List.of("entity:Vehicle"))), operations, pages, criteria, List.of(), List.of(), List.of(), List.of());
+
+        ImplementationPlan completed = validator.completeSafeTraceabilityGaps(draft, partial);
+
+        ApiOperation collectionRead = completed.apiOperations().stream()
+                .filter(operation -> operation.method().equals("GET") && operation.path().equals("/api/vehicles"))
+                .findFirst().orElseThrow();
+        Page listPage = completed.pages().stream().filter(page -> page.name().equals("Vehicle list")).findFirst().orElseThrow();
+        AcceptanceCriterion sortCriterion = completed.acceptanceCriteria().stream()
+                .filter(criterion -> criterion.sourceRequirementIds().contains(sortFeature)).findFirst().orElseThrow();
+        assertTrue(collectionRead.sourceRequirementIds().contains(sortFeature));
+        assertTrue(collectionRead.acceptanceCriterionIds().contains(sortCriterion.id()));
+        assertTrue(listPage.sourceRequirementIds().contains(sortFeature));
+        assertTrue(listPage.acceptanceCriterionIds().contains(sortCriterion.id()));
+        assertEquals(completed, validator.validate(draft, completed));
+    }
+
+    @Test
+    void mapsAliasNamedCrudScreensToTheOnlyConfirmedEntity() {
+        List<String> features = List.of("List drinks", "Add drink", "View drink details", "Edit drink", "Delete drink");
+        List<String> screens = List.of("Home screen", "Drink list screen", "Add drink screen",
+                "View drink details screen", "Edit drink screen");
+        RequirementDraft draft = new RequirementDraft("Water Intake Tracker", "Track daily hydration", List.of(),
+                List.of(new RequirementDraft.Entity("Intake", List.of(
+                        new RequirementDraft.Field("amountMl", "integer"),
+                        new RequirementDraft.Field("consumedAt", "datetime"),
+                        new RequirementDraft.Field("note", "string", true)))),
+                features, screens, "None", List.of(), List.of(), List.of());
+        List<String> allSources = validator.sourceRequirements(draft).stream()
+                .map(ImplementationPlan.SourceRequirement::id).toList();
+        String entitySource = "entity:Intake";
+        List<ImplementationPlan.PlannedField> fields = draft.entities().getFirst().fields().stream()
+                .map(field -> new ImplementationPlan.PlannedField(field.name(), field.type(), field.optional(),
+                        List.of(PlanValidator.fieldId("Intake", field.name())))).toList();
+        List<AcceptanceCriterion> criteria = new java.util.ArrayList<>();
+        List<ApiOperation> operations = new java.util.ArrayList<>();
+        String[] methods = {"GET", "POST", "GET", "PUT", "DELETE"};
+        String[] paths = {"/api/intakes", "/api/intakes", "/api/intakes/{id}", "/api/intakes/{id}", "/api/intakes/{id}"};
+        for (int index = 0; index < features.size(); index++) {
+            String featureRef = "feature:" + features.get(index);
+            String criterionId = "AC-FEATURE-" + index;
+            criteria.add(new AcceptanceCriterion(criterionId, "The app supports " + features.get(index),
+                    List.of(entitySource, featureRef)));
+            operations.add(new ApiOperation("Intake", features.get(index), methods[index], paths[index],
+                    features.get(index), List.of(entitySource, featureRef), List.of(criterionId)));
+        }
+        List<Page> pages = screens.stream().map(screen -> new Page(screen, "Screen: " + screen,
+                List.of("screen:" + screen), List.of())).toList();
+        ImplementationPlan partial = new ImplementationPlan("1.0", draft.appName(), draft.purpose(), allSources,
+                List.of(new ImplementationPlan.PlannedEntity("Intake", "One consumed drink", fields,
+                        List.of(entitySource))), operations, pages, criteria, List.of(), List.of(), List.of(), List.of());
+
+        ImplementationPlan completed = validator.completeSafeTraceabilityGaps(draft, partial);
+
+        assertTrue(completed.pages().stream().filter(page -> !page.name().equals("Home screen"))
+                .allMatch(page -> page.sourceRequirementIds().contains(entitySource)));
+        assertFalse(completed.pages().stream().filter(page -> page.name().equals("Home screen")).findFirst()
+                .orElseThrow().sourceRequirementIds().contains(entitySource));
+        assertEquals(completed, validator.validate(draft, completed));
+    }
+
+    @Test
+    void mapsCreateAndEditFormScreenAliasesToExistingCrudPages() {
+        RequirementDraft draft = new RequirementDraft("Garage Manager", "Manage garage vehicles", List.of(),
+                List.of(new RequirementDraft.Entity("Vehicle", List.of())), List.of(),
+                List.of("Home screen", "Add Vehicle screen", "Edit Vehicle screen",
+                        "Create Vehicle Form", "Edit Vehicle Form"), "None", List.of(), List.of(), List.of());
+        List<String> allSources = validator.sourceRequirements(draft).stream()
+                .map(ImplementationPlan.SourceRequirement::id).toList();
+        ImplementationPlan partial = new ImplementationPlan("1.0", draft.appName(), draft.purpose(), allSources,
+                List.of(new ImplementationPlan.PlannedEntity("Vehicle", "A garage vehicle", List.of(),
+                        List.of("entity:Vehicle"))), List.of(),
+                List.of(new Page("Add Vehicle screen", "Add a vehicle", List.of("screen:Add Vehicle screen"), List.of()),
+                        new Page("Edit Vehicle screen", "Edit a vehicle", List.of("screen:Edit Vehicle screen"), List.of())),
+                List.of(), List.of(), List.of(), List.of(), List.of());
+
+        ImplementationPlan completed = validator.completeSafeTraceabilityGaps(draft, partial);
+
+        assertTrue(completed.pages().stream().anyMatch(page -> page.name().equals("Add Vehicle screen")
+                && page.sourceRequirementIds().contains("screen:Create Vehicle Form")));
+        assertTrue(completed.pages().stream().anyMatch(page -> page.name().equals("Edit Vehicle screen")
+                && page.sourceRequirementIds().contains("screen:Edit Vehicle Form")));
+        assertTrue(completed.acceptanceCriteria().stream().anyMatch(criterion ->
+                criterion.sourceRequirementIds().contains("screen:Create Vehicle Form")));
+    }
+
+    @Test
+    void mapsTheOnlyEntityToTheOnlyPlannedPageWhenNoScreensWereConfirmed() {
+        RequirementDraft draft = new RequirementDraft("Reading Shelf", "Track personal books", List.of(),
+                List.of(new RequirementDraft.Entity("Book", List.of(new RequirementDraft.Field("title", "string")))),
+                List.of(), List.of(), "None", List.of(), List.of(), List.of());
+        List<String> allSources = validator.sourceRequirements(draft).stream()
+                .map(ImplementationPlan.SourceRequirement::id).toList();
+        String entitySource = "entity:Book";
+        List<ApiOperation> operations = List.of(
+                new ApiOperation("Book", "list", "GET", "/api/books", "List books", List.of(entitySource), List.of()),
+                new ApiOperation("Book", "create", "POST", "/api/books", "Add a book", List.of(entitySource), List.of()),
+                new ApiOperation("Book", "get", "GET", "/api/books/{id}", "View a book", List.of(entitySource), List.of()),
+                new ApiOperation("Book", "update", "PUT", "/api/books/{id}", "Edit a book", List.of(entitySource), List.of()),
+                new ApiOperation("Book", "delete", "DELETE", "/api/books/{id}", "Delete a book", List.of(entitySource), List.of()));
+        ImplementationPlan partial = new ImplementationPlan("1.0", draft.appName(), draft.purpose(), allSources,
+                List.of(new ImplementationPlan.PlannedEntity("Book", "A saved book",
+                        List.of(new ImplementationPlan.PlannedField("title", "string", false,
+                                List.of(PlanValidator.fieldId("Book", "title")))), List.of(entitySource))),
+                operations, List.of(new Page("Home", "The application home page", List.of(), List.of())),
+                List.of(new AcceptanceCriterion("AC-BOOK", "A reader can manage books", List.of(entitySource))),
+                List.of(), List.of(), List.of(), List.of());
+
+        ImplementationPlan completed = validator.completeSafeTraceabilityGaps(draft, partial);
+
+        assertTrue(completed.pages().getFirst().sourceRequirementIds().contains(entitySource));
+        assertEquals(completed, validator.validate(draft, completed));
+    }
+
+    @Test
+    void removesUnconfirmedQueryAndFragmentSuffixesFromCrudPaths() {
+        RequirementDraft draft = PlanningFixtures.requirements();
+        ImplementationPlan valid = PlanningFixtures.plan(draft);
+        List<ApiOperation> operations = new java.util.ArrayList<>(valid.apiOperations());
+        ApiOperation first = operations.getFirst();
+        operations.set(0, new ApiOperation(first.entity(), first.operation(), first.method(),
+                first.path() + "?limit=20#results", first.description(), first.sourceRequirementIds(), first.acceptanceCriterionIds()));
+        ImplementationPlan withUrlSuffix = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                valid.sourceRequirementIds(), valid.entities(), operations, valid.pages(), valid.acceptanceCriteria(),
+                valid.assumptions(), valid.unsupportedRequirements(), valid.blockers(), valid.dependencies());
+
+        ImplementationPlan normalized = validator.completeSafeTraceabilityGaps(draft, withUrlSuffix);
+
+        assertEquals(first.path(), normalized.apiOperations().getFirst().path());
+        assertEquals(normalized, validator.validate(draft, normalized));
+    }
+
+    @Test
+    void createsCriteriaForConfirmedUsersAndSupportedConstraintsWhenThePlannerOmitsThem() {
+        RequirementDraft baseDraft = PlanningFixtures.requirements();
+        RequirementDraft draft = new RequirementDraft(baseDraft.appName(), baseDraft.purpose(), baseDraft.users(),
+                baseDraft.entities(), baseDraft.features(), baseDraft.screens(), baseDraft.authentication(),
+                List.of("Use a local database"), baseDraft.assumptions(), baseDraft.openQuestions());
+        ImplementationPlan valid = PlanningFixtures.plan(draft);
+        List<AcceptanceCriterion> missingRefs = valid.acceptanceCriteria().stream()
+                .map(criterion -> new AcceptanceCriterion(criterion.id(), criterion.description(),
+                        criterion.sourceRequirementIds().stream()
+                                .filter(source -> !source.equals("user:Reader") && !source.equals("constraint:Use a local database"))
+                                .toList())).toList();
+        ImplementationPlan partial = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                valid.sourceRequirementIds(), valid.entities(), valid.apiOperations(), valid.pages(), missingRefs,
+                valid.assumptions(), valid.unsupportedRequirements(), valid.blockers(), valid.dependencies());
+
+        ImplementationPlan completed = validator.completeSafeTraceabilityGaps(draft, partial);
+
+        assertTrue(completed.acceptanceCriteria().stream().anyMatch(criterion ->
+                criterion.sourceRequirementIds().equals(List.of("user:Reader"))));
+        assertTrue(completed.acceptanceCriteria().stream().anyMatch(criterion ->
+                criterion.sourceRequirementIds().equals(List.of("constraint:Use a local database"))));
+        assertEquals(completed, validator.validate(draft, completed));
+    }
+
+    @Test
+    void treatsExplicitlyExcludedUnsupportedCapabilitiesAsSupportedNegativeConstraints() {
+        RequirementDraft baseDraft = PlanningFixtures.requirements();
+        RequirementDraft draft = new RequirementDraft(baseDraft.appName(), baseDraft.purpose(), baseDraft.users(),
+                baseDraft.entities(), baseDraft.features(), baseDraft.screens(), "None",
+                List.of("No login required", "No external integrations", "No scheduled jobs",
+                        "No reminders, external integrations, or scheduled jobs"),
+                baseDraft.assumptions(), baseDraft.openQuestions());
+        ImplementationPlan plan = PlanningFixtures.plan(draft);
+
+        ImplementationPlan completed = validator.completeSafeTraceabilityGaps(draft, plan);
+
+        assertEquals(completed, validator.validate(draft, completed));
+    }
+
+    @Test
+    void doesNotTreatNegativeAuthenticationTextAsAnAuthenticationRequirement() {
+        for (String authentication : List.of("No login required", "No authentication required",
+                "Login is not required", "Sign-in not needed")) {
+            RequirementDraft baseDraft = PlanningFixtures.requirements();
+            RequirementDraft draft = new RequirementDraft(baseDraft.appName(), baseDraft.purpose(), baseDraft.users(),
+                    baseDraft.entities(), baseDraft.features(), baseDraft.screens(), authentication,
+                    baseDraft.constraints(), baseDraft.assumptions(), baseDraft.openQuestions());
+
+            assertFalse(validator.sourceRequirements(draft).stream()
+                    .anyMatch(requirement -> requirement.id().equals("authentication")), authentication);
+            ImplementationPlan plan = validator.completeSafeTraceabilityGaps(draft, PlanningFixtures.plan(draft));
+            assertEquals(plan, validator.validate(draft, plan), authentication);
+        }
+    }
+
+    @Test
+    void treatsPositiveAuthenticationAsARequirementThatMustBeHandled() {
+        RequirementDraft baseDraft = PlanningFixtures.requirements();
+        RequirementDraft draft = new RequirementDraft(baseDraft.appName(), baseDraft.purpose(), baseDraft.users(),
+                baseDraft.entities(), baseDraft.features(), baseDraft.screens(), "Email and password login",
+                baseDraft.constraints(), baseDraft.assumptions(), baseDraft.openQuestions());
+        ImplementationPlan plan = PlanningFixtures.plan(draft);
+
+        assertTrue(validator.sourceRequirements(draft).stream()
+                .anyMatch(requirement -> requirement.id().equals("authentication")));
+        assertTrue(assertThrows(PlanningException.class, () -> validator.validate(draft, plan))
+                .getMessage().toLowerCase().contains("authentication"));
+    }
+
+    @Test
+    void repairsMissingUnsupportedSourceLinksAndDropsReportsForNegatedNeeds() {
+        RequirementDraft baseDraft = PlanningFixtures.requirements();
+        RequirementDraft positive = new RequirementDraft(baseDraft.appName(), baseDraft.purpose(), baseDraft.users(),
+                baseDraft.entities(), baseDraft.features(), baseDraft.screens(), "Email and password login",
+                baseDraft.constraints(), baseDraft.assumptions(), baseDraft.openQuestions());
+        ImplementationPlan valid = PlanningFixtures.plan(positive);
+        ImplementationPlan missingLink = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                valid.sourceRequirementIds(), valid.entities(), valid.apiOperations(), valid.pages(), valid.acceptanceCriteria(),
+                valid.assumptions(), List.of(new UnsupportedRequirement("Authentication", "Not supported by the MVP.", false, List.of())),
+                valid.blockers(), valid.dependencies());
+
+        ImplementationPlan repaired = validator.completeSafeTraceabilityGaps(positive, missingLink);
+
+        assertEquals(List.of("authentication"), repaired.unsupportedRequirements().getFirst().sourceRequirementIds());
+        assertEquals(repaired, validator.validate(positive, repaired));
+
+        RequirementDraft negative = new RequirementDraft(baseDraft.appName(), baseDraft.purpose(), baseDraft.users(),
+                baseDraft.entities(), baseDraft.features(), baseDraft.screens(), "None",
+                List.of("No reminders, external integrations, or scheduled jobs"),
+                baseDraft.assumptions(), baseDraft.openQuestions());
+        ImplementationPlan negativeBase = PlanningFixtures.plan(negative);
+        ImplementationPlan invented = new ImplementationPlan(negativeBase.schemaVersion(), negativeBase.appName(), negativeBase.purpose(),
+                negativeBase.sourceRequirementIds(), negativeBase.entities(), negativeBase.apiOperations(), negativeBase.pages(),
+                negativeBase.acceptanceCriteria(), negativeBase.assumptions(),
+                List.of(new UnsupportedRequirement("Scheduled jobs", "Not supported by the MVP.", false, List.of())),
+                negativeBase.blockers(), negativeBase.dependencies());
+
+        ImplementationPlan cleaned = validator.completeSafeTraceabilityGaps(negative, invented);
+
+        assertTrue(cleaned.unsupportedRequirements().isEmpty());
+        assertEquals(cleaned, validator.validate(negative, cleaned));
     }
 
     @Test
@@ -160,5 +459,19 @@ class PlanValidatorTest {
                 List.of(), "None", List.of(), List.of(), List.of("Who can use this app?"));
         assertTrue(assertThrows(PlanningException.class, () -> validator.sourceRequirements(draft))
                 .getMessage().contains("open questions"));
+    }
+
+    @Test
+    void reportsUnsupportedConfirmedScalarTypeBeforeGeneratingAPlan() {
+        RequirementDraft draft = new RequirementDraft("Water tracker", "Track intake", List.of(),
+                List.of(new RequirementDraft.Entity("GlassCount", List.of(
+                        new RequirementDraft.Field("amount", "money-ish")))), List.of(), List.of(), "None",
+                List.of(), List.of(), List.of());
+
+        PlanningException error = assertThrows(PlanningException.class, () -> validator.sourceRequirements(draft));
+
+        assertTrue(error.getMessage().contains("GlassCount.amount"));
+        assertTrue(error.getMessage().contains("unsupported type 'money-ish'"));
+        assertTrue(error.getMessage().contains("Use string, integer, long, number, boolean, date, datetime, or uuid"));
     }
 }

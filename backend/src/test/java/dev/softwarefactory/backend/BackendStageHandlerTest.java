@@ -64,6 +64,61 @@ class BackendStageHandlerTest {
     }
 
     @Test
+    void discardsAttemptsToRewriteAnAuthoredTestAndKeepsTheOriginalFile() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Path workspace = workspace("test-echo", runId);
+        ObjectMapper json = new ObjectMapper();
+        AtomicInteger agentCalls = new AtomicInteger();
+        AtomicInteger buildCalls = new AtomicInteger();
+        AtomicReference<String> request = new AtomicReference<>();
+        BackendStageHandler handler = configuredHandler(json, agentCalls, buildCalls, request,
+                List.of(new BackendBuildResult(true, 0, 100, "mvn -B -f backend/pom.xml test", "Maven test passed.", false)), true);
+
+        StageResult result = handler.execute(runId, workspace, 1, null);
+
+        assertTrue(result.passed());
+        assertEquals(1, buildCalls.get());
+        assertEquals(GeneratedBookFixture.integrationTest(), Files.readString(workspace.resolve(GeneratedBookFixture.TEST_PATH)));
+        JsonNode backendManifest = json.readTree(workspace.resolve(BackendStageHandler.BACKEND_MANIFEST).toFile());
+        assertFalse(backendManifest.toString().contains("src/test/java"));
+    }
+
+    @Test
+    void keepsPreviousImplementationWhenRepairOnlyEchoesAProtectedTest() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Path workspace = workspace("repair-test-echo", runId);
+        ObjectMapper json = new ObjectMapper();
+        AtomicInteger agentCalls = new AtomicInteger();
+        AtomicInteger buildCalls = new AtomicInteger();
+        Path agents = temp.resolve("repair-echo-profiles");
+        Files.createDirectories(agents.resolve("backend"));
+        Files.writeString(agents.resolve("backend/AGENTS.md"), "Backend role profile loaded by test.");
+        Path shared = temp.resolve("repair-echo-shared.md");
+        Files.writeString(shared, "Shared agent rules loaded by test.");
+        String implementation = json.writeValueAsString(new BackendGeneration("1.0",
+                GeneratedBookFixture.generatedAgentFiles().entrySet().stream()
+                        .map(entry -> new BackendGeneration.GeneratedFile(entry.getKey(), entry.getValue())).toList()));
+        String testEcho = json.writeValueAsString(new BackendGeneration("1.0", List.of(
+                new BackendGeneration.GeneratedFile(GeneratedBookFixture.TEST_PATH, "agent echo of protected test"))));
+        BackendAgent agent = new BackendAgent((system, user) ->
+                agentCalls.getAndIncrement() == 0 ? implementation : testEcho,
+                new AgentProfileLoader(agents.toString(), shared.toString()), json);
+        BackendBuildRunner builds = root -> buildCalls.getAndIncrement() == 0
+                ? new BackendBuildResult(false, 1, 150, "mvn -B -f backend/pom.xml test", "Test compilation failed", false)
+                : new BackendBuildResult(true, 0, 200, "mvn -B -f backend/pom.xml test", "Maven test passed.", false);
+        BackendStageHandler handler = new BackendStageHandler(json, agent, new BackendApiContractWriter(json),
+                new BackendMigrationWriter(), new BackendRepositoryWriter(), new BackendSourceValidator(),
+                new BackendExceptionHandlerWriter(), builds, 1);
+
+        StageResult result = handler.execute(runId, workspace, 1, null);
+
+        assertTrue(result.passed());
+        assertEquals(2, agentCalls.get());
+        assertEquals(2, buildCalls.get());
+        assertEquals(GeneratedBookFixture.integrationTest(), Files.readString(workspace.resolve(GeneratedBookFixture.TEST_PATH)));
+    }
+
+    @Test
     void repairsFailedMavenCheckOnceAndPassesFailureDetailsBackToAgent() throws Exception {
         UUID runId = UUID.randomUUID();
         Path workspace = workspace("repair", runId);
@@ -143,14 +198,22 @@ class BackendStageHandlerTest {
 
     private BackendStageHandler configuredHandler(ObjectMapper json, AtomicInteger agentCalls, AtomicInteger buildCalls,
             AtomicReference<String> lastRequest, List<BackendBuildResult> buildResults) {
+        return configuredHandler(json, agentCalls, buildCalls, lastRequest, buildResults, false);
+    }
+
+    private BackendStageHandler configuredHandler(ObjectMapper json, AtomicInteger agentCalls, AtomicInteger buildCalls,
+            AtomicReference<String> lastRequest, List<BackendBuildResult> buildResults, boolean echoAuthoredTest) {
         Path agents = temp.resolve("profiles");
         try {
             Files.createDirectories(agents.resolve("backend"));
             Files.writeString(agents.resolve("backend/AGENTS.md"), "Backend role profile loaded by test.");
             Path shared = temp.resolve("shared.md");
             Files.writeString(shared, "Shared agent rules loaded by test.");
-            String response = json.writeValueAsString(new BackendGeneration("1.0", GeneratedBookFixture.generatedAgentFiles().entrySet().stream()
-                    .map(entry -> new BackendGeneration.GeneratedFile(entry.getKey(), entry.getValue())).toList()));
+            List<BackendGeneration.GeneratedFile> generatedFiles = new java.util.ArrayList<>(GeneratedBookFixture.generatedAgentFiles().entrySet().stream()
+                    .map(entry -> new BackendGeneration.GeneratedFile(entry.getKey(), entry.getValue())).toList());
+            if (echoAuthoredTest) generatedFiles.add(new BackendGeneration.GeneratedFile(
+                    GeneratedBookFixture.TEST_PATH, "agent attempt to rewrite a protected integration test"));
+            String response = json.writeValueAsString(new BackendGeneration("1.0", generatedFiles));
             BackendAgent agent = new BackendAgent((system, user) -> {
                 agentCalls.incrementAndGet();
                 lastRequest.set(user);

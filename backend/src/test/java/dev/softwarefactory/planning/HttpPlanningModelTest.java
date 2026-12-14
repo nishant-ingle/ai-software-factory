@@ -30,6 +30,7 @@ class HttpPlanningModelTest {
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("llama3.2:3B")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("\"format\":\"json\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"num_predict\":16000")))
                 .andRespond(withSuccess(json.writeValueAsString(Map.of("message", Map.of("content", "{\"schemaVersion\":\"1.0\"}"))),
                         MediaType.APPLICATION_JSON));
         HttpPlanningModel model = model(builder, "ollama", "llama3.2:3B", "https://openai.test/v1", "", "http://ollama.test");
@@ -49,6 +50,7 @@ class HttpPlanningModelTest {
                 .andExpect(header("Authorization", "Bearer planner-test-key"))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("o4-mini")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("json_object")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"max_completion_tokens\":16000")))
                 .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
         HttpPlanningModel model = model(builder, "openai", "o4-mini", "https://openai.test/v1", "planner-test-key", "http://ollama.test");
 

@@ -23,6 +23,22 @@ class BackendMigrationWriterTest {
     }
 
     @Test
+    void mapsReservedSqlFieldNamesToSafeColumnNames() {
+        ImplementationPlan base = GeneratedBookFixture.plan();
+        var entity = base.entities().getFirst();
+        var fields = List.of(new ImplementationPlan.PlannedField("year", "integer", List.of("entity:Book")));
+        ImplementationPlan reservedName = new ImplementationPlan(base.schemaVersion(), base.appName(), base.purpose(),
+                base.sourceRequirementIds(), List.of(new ImplementationPlan.PlannedEntity(entity.name(), entity.description(), fields,
+                        entity.sourceRequirementIds())), base.apiOperations(), base.pages(), base.acceptanceCriteria(), base.assumptions(),
+                base.unsupportedRequirements(), base.blockers(), base.dependencies());
+
+        String migration = writer.create(reservedName);
+
+        assertTrue(migration.contains("year_value INTEGER NOT NULL"));
+        assertEquals("year_value", BackendNames.columnName("year"));
+    }
+
+    @Test
     void rejectsNamesThatCollideAfterSqlNormalization() {
         ImplementationPlan base = GeneratedBookFixture.plan();
         var entity = base.entities().getFirst();

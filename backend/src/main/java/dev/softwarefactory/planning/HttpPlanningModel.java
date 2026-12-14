@@ -2,22 +2,21 @@ package dev.softwarefactory.planning;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.softwarefactory.agents.ProviderErrorMessages;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.HttpStatusCodeException;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 /** Provider adapter for the same local Ollama and OpenAI-compatible endpoints used by E1. */
 @Component
 public class HttpPlanningModel implements PlanningModel {
-    private static final int MAX_OUTPUT_TOKENS = 6_000;
+    // Test authoring and app-generation stages return sizeable structured source bundles.
+    private static final int MAX_OUTPUT_TOKENS = 16_000;
 
     private final RestClient http;
     private final ObjectMapper json;
@@ -74,16 +73,10 @@ public class HttpPlanningModel implements PlanningModel {
             throw new PlanningException("Unsupported planner provider. Configure 'ollama' or 'openai'.", false);
         } catch (PlanningException error) {
             throw error;
-        } catch (HttpStatusCodeException error) {
-            HttpStatusCode status = error.getStatusCode();
-            boolean retryable = status.is5xxServerError() || status.value() == 429;
-            throw new PlanningException("Planner provider returned HTTP " + status.value()
-                    + (retryable ? "; the request can be retried." : "; verify the provider, model, and credentials."),
-                    retryable, error);
-        } catch (ResourceAccessException error) {
-            throw new PlanningException("Planner provider could not be reached; check that it is running and reachable.", true, error);
         } catch (RestClientException error) {
-            throw new PlanningException("Planner provider request failed before a valid plan response was received.", true, error);
+            boolean retryable = !(error instanceof org.springframework.web.client.HttpStatusCodeException statusError)
+                    || statusError.getStatusCode().is5xxServerError() || statusError.getStatusCode().value() == 429;
+            throw new PlanningException("Planning failed: " + ProviderErrorMessages.describe(provider, model, error), retryable, error);
         }
     }
 

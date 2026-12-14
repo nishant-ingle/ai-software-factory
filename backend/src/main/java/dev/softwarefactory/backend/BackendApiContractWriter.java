@@ -1,5 +1,6 @@
 package dev.softwarefactory.backend;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -64,10 +65,8 @@ public class BackendApiContractWriter {
             ObjectNode inputSchema = objectSchema(schemas, BackendNames.className(entity.name()) + "Input");
             for (PlannedField field : entity.fields()) {
                 String type = BackendNames.normalizeType(field.type());
-                addField(entitySchema, field.name(), type, false);
-                addField(inputSchema, field.name(), type, false);
-                entitySchema.withArray("required").add(field.name());
-                inputSchema.withArray("required").add(field.name());
+                addField(entitySchema, field.name(), type, !field.optional());
+                addField(inputSchema, field.name(), type, !field.optional());
             }
             ObjectNode id = entitySchema.withObject("properties").putObject("id");
             id.put("type", "integer");
@@ -79,10 +78,11 @@ public class BackendApiContractWriter {
     }
 
     public byte[] write(ImplementationPlan plan) {
+        ObjectNode contract = create(plan);
         try {
-            return json.writerWithDefaultPrettyPrinter().writeValueAsBytes(create(plan));
-        } catch (Exception error) {
-            throw new IllegalArgumentException("OpenAPI contract could not be serialized.", error);
+            return json.writerWithDefaultPrettyPrinter().writeValueAsBytes(contract);
+        } catch (JsonProcessingException error) {
+            throw new IllegalArgumentException("OpenAPI contract JSON encoding failed: " + error.getOriginalMessage(), error);
         }
     }
 

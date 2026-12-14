@@ -21,11 +21,17 @@ final class TestAuthoringFixtures {
     }
 
     static TestAuthoringManifest manifest() {
+        ImplementationPlan plan = plan();
         List<CriterionDisposition> criteria = List.of(new CriterionDisposition("AC-1", "AUTOMATED", ""));
         List<ApiCheck> api = List.of(new ApiCheck("GET", "/api/books"));
+        AuthoredTest backendIntegration;
+        try {
+            backendIntegration = new BackendIntegrationTestWriter(new com.fasterxml.jackson.databind.ObjectMapper()).create(plan).getFirst();
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IllegalStateException(error);
+        }
         List<AuthoredTest> tests = List.of(
-                new AuthoredTest("backend/src/test/java/generated/BookApiTest.java", "BACKEND_INTEGRATION",
-                        List.of("AC-1"), List.of(), api, "RED", "package generated; class BookApiTest { @org.junit.jupiter.api.Test void listsBooks() { String route = \"/api/books\"; } }\n"),
+                backendIntegration,
                 new AuthoredTest("frontend/src/books.api.test.jsx", "FRONTEND_API",
                         List.of("AC-1"), List.of(), api, "RED", "it('uses /api/books', () => {});\n"),
                 new AuthoredTest("frontend/src/Library.test.jsx", "FRONTEND_COMPONENT",

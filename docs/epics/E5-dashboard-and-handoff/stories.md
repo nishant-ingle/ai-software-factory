@@ -55,3 +55,15 @@ After all E5 stories are implemented and their acceptance criteria pass, create 
 **Unit/integration tests:** Packaging contents; path traversal protection; completed/failed run download behavior; generated archive readability.
 
 **UI/UX:** Clear download action and generated README; explain whether quality checks passed before handoff.
+
+### E5-S5 — Verify the multi-revision browser journey
+
+**Story:** As a user, I can revise confirmed requirements more than once and see each revision produce its own run and project handoff.
+
+**Prerequisites:** E5-S1 through E5-S4; a running API, Temporal development server, and configured LLM provider. **Features:** Real Chromium interaction; requirement chat; explicit confirmation; revision creation; run status and quality polling; per-run ZIP verification. **Steps:** Start from a water-tracking prompt → confirm and start a run → create a revision that changes the product to garage management → confirm and start a second run → create another revision that adds vehicle fields → confirm and start a third run → verify all runs and archives.
+
+**Acceptance criteria:** Playwright drives the real React UI and Spring API without intercepting application or model requests; each revision has a distinct requirement session and run ID; open questions must be resolved through the conversation before confirmation; all three runs complete with passing quality reports; every run has an independent readable ZIP containing the README, backend Maven project, and frontend package; the final project can be downloaded from the UI. A failure reports the run ID, failed stage, and stage summary.
+
+**Unit/integration tests:** `npm --prefix frontend run test:e2e` against a running factory configured with an isolated database and workspace; Chromium trace, screenshot, and video are retained on failure.
+
+**UI/UX:** Follow the same visible chat, review, confirmation, progress, and handoff controls available to a real user. Keep revisions sequential and show the final run's current state.

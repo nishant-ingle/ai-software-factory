@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -43,7 +44,19 @@ public class FrontendStageHandler implements GenerationStageHandler {
     private static final String WORKSPACE = ".factory/workspace.json";
     private static final String BUILD_LOG = ".factory/frontend-build.log";
     private static final Pattern SHA256 = Pattern.compile("[a-fA-F0-9]{64}");
+    private static final Pattern CSS_IMPORT = Pattern.compile("(?m)\\bimport\\s+['\"]([^'\"]+\\.css)['\"]");
     private static final Set<String> FRONTEND_TEST_KINDS = Set.of("FRONTEND_API", "FRONTEND_COMPONENT");
+    private static final String DEFAULT_APP_SHELL_CSS = """
+            :root { font-family: Inter, ui-sans-serif, system-ui, sans-serif; color: #17211d; background: #f4f6f1; font-synthesis: none; }
+            * { box-sizing: border-box; }
+            body { margin: 0; min-width: 320px; min-height: 100vh; }
+            main { width: min(1120px, calc(100% - 40px)); margin: 0 auto; padding: 48px 0 72px; }
+            h1, h2, h3, p { margin-top: 0; }
+            button, input { font: inherit; }
+            button { cursor: pointer; }
+            button:focus-visible, input:focus-visible { outline: 3px solid #6c91ff; outline-offset: 2px; }
+            @media (max-width: 680px) { main { width: min(100% - 24px, 1120px); padding-top: 28px; } }
+            """;
     private static final String TEMPLATE_APP = """
             export default function App() {
               return (
@@ -132,7 +145,8 @@ public class FrontendStageHandler implements GenerationStageHandler {
         do {
             FrontendGeneration generation = readOrGenerate(root, attempt, repairNumber, plan, contractNode,
                     tests.sources(), agentInput, context);
-            generation = withoutEchoedTests(generation);
+            generation = withoutEchoedTestsAndFactoryFiles(generation);
+            generation = ensureImportedStylesheets(generation, agentInput, root);
             Map<String, String> merged = agentInput;
             List<String> changedPaths;
             try {
@@ -359,10 +373,37 @@ public class FrontendStageHandler implements GenerationStageHandler {
         return Map.copyOf(result);
     }
 
-    private FrontendGeneration withoutEchoedTests(FrontendGeneration generation) {
+    private FrontendGeneration withoutEchoedTestsAndFactoryFiles(FrontendGeneration generation) {
         List<FrontendGeneration.GeneratedFile> productionFiles = generation.files().stream()
-                .filter(file -> file != null && !sourceValidator.isTestPath(file.path())).toList();
+                .filter(file -> file != null && !sourceValidator.isTestPath(file.path())
+                        && !FrontendSourceValidator.FACTORY_OWNED_PATHS.contains(file.path())).toList();
         return new FrontendGeneration(generation.schemaVersion(), productionFiles);
+    }
+
+    private FrontendGeneration ensureImportedStylesheets(FrontendGeneration generation, Map<String, String> existingFiles,
+            Path root) {
+        List<FrontendGeneration.GeneratedFile> files = new ArrayList<>(generation.files());
+        Set<String> available = new LinkedHashSet<>(existingFiles.keySet());
+        files.forEach(file -> available.add(file.path()));
+        List<FrontendGeneration.GeneratedFile> missingStylesheets = new ArrayList<>();
+        for (FrontendGeneration.GeneratedFile source : files) {
+            if (!source.path().matches(".*\\.(js|jsx|ts|tsx)$")) continue;
+            Matcher imports = CSS_IMPORT.matcher(source.contents());
+            while (imports.find()) {
+                String specifier = imports.group(1);
+                if (!specifier.startsWith(".")) continue;
+                Path parent = Path.of(source.path()).getParent();
+                if (parent == null) continue;
+                String relative = parent.resolve(specifier).normalize().toString().replace('\\', '/');
+                if (!relative.startsWith("frontend/src/") || available.contains(relative)) continue;
+                Path target = root.resolve(relative).normalize();
+                if (target.startsWith(root) && Files.isRegularFile(target) && !Files.isSymbolicLink(target)) continue;
+                available.add(relative);
+                missingStylesheets.add(new FrontendGeneration.GeneratedFile(relative, DEFAULT_APP_SHELL_CSS));
+            }
+        }
+        files.addAll(missingStylesheets);
+        return new FrontendGeneration(generation.schemaVersion(), List.copyOf(files));
     }
 
     private FrontendGeneration readOrGenerate(Path root, int attempt, int repairNumber, ImplementationPlan plan,

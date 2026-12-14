@@ -1,0 +1,44 @@
+{
+  "schemaVersion" : "1.0",
+  "runId" : "1f11b512-229d-4239-9336-5e3981412f86",
+  "status" : "COMPLETED",
+  "summary" : "3 required quality check(s) remain unresolved.",
+  "checks" : [ {
+    "name" : "backend",
+    "stage" : "QUALITY",
+    "status" : "NOT_RUN",
+    "summary" : "Quality check was not run before this workflow ended.",
+    "evidenceReference" : ".factory/quality-report.json#/checks/0"
+  }, {
+    "name" : "frontend",
+    "stage" : "QUALITY",
+    "status" : "NOT_RUN",
+    "summary" : "Quality check was not run before this workflow ended.",
+    "evidenceReference" : ".factory/quality-report.json#/checks/1"
+  }, {
+    "name" : "integration",
+    "stage" : "QUALITY",
+    "status" : "NOT_RUN",
+    "summary" : "Quality check was not run before this workflow ended.",
+    "evidenceReference" : ".factory/quality-report.json#/checks/2"
+  } ],
+  "repairs" : [ ],
+  "decisions" : [ ],
+  "unresolvedFailures" : [ {
+    "evidenceReference" : ".factory/quality-report.json#/checks/0",
+    "status" : "NOT_RUN",
+    "check" : "backend",
+    "summary" : "Quality check was not run before this workflow ended."
+  }, {
+    "evidenceReference" : ".factory/quality-report.json#/checks/1",
+    "status" : "NOT_RUN",
+    "check" : "frontend",
+    "summary" : "Quality check was not run before this workflow ended."
+  }, {
+    "evidenceReference" : ".factory/quality-report.json#/checks/2",
+    "status" : "NOT_RUN",
+    "check" : "integration",
+    "summary" : "Quality check was not run before this workflow ended."
+  } ],
+  "generatedAt" : "2026-12-13T16:37:34.890726Z"
+}

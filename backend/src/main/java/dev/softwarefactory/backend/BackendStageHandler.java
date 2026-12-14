@@ -47,6 +47,8 @@ public class BackendStageHandler implements GenerationStageHandler {
     private final BackendMigrationWriter migrations;
     private final BackendRepositoryWriter repositories;
     private final BackendExceptionHandlerWriter exceptionHandlers;
+    private final BackendCrudSourceWriter crudSources = new BackendCrudSourceWriter();
+    private final BackendSourceNormalizer sourceNormalizer = new BackendSourceNormalizer();
     private final BackendSourceValidator sourceValidator;
     private final BackendBuildRunner builds;
     private final int maxBuildRepairs;
@@ -106,12 +108,23 @@ public class BackendStageHandler implements GenerationStageHandler {
             Map<String, String> merged = agentInput;
             List<String> changedPaths;
             try {
-                sourceValidator.validateDelta(generation.files());
-                List<BackendGeneration.GeneratedFile> agentOwned = generation.files().stream()
-                        .filter(file -> plan.entities().stream().noneMatch(entity -> file.path().equals(repositoryPath(entity.name())))
-                                && !file.path().equals("backend/src/main/java/generated/app/ApiExceptionHandler.java"))
+                List<BackendGeneration.GeneratedFile> normalizedFiles = generation.files().stream()
+                        .filter(file -> !isAuthoredTestEcho(file, tests.sources()))
+                        .map(sourceNormalizer::normalize)
                         .toList();
-                merged = sourceValidator.merge(agentInput, agentOwned);
+                if (!normalizedFiles.isEmpty()) {
+                    sourceValidator.validateDelta(normalizedFiles);
+                    List<BackendGeneration.GeneratedFile> agentOwned = normalizedFiles.stream()
+                            .filter(file -> plan.entities().stream().noneMatch(entity -> file.path().equals(repositoryPath(entity.name())))
+                                    && !crudSources.ownsPath(plan, file.path())
+                                    && !file.path().equals("backend/src/main/java/generated/app/ApiExceptionHandler.java"))
+                            .toList();
+                    merged = sourceValidator.merge(agentInput, agentOwned);
+                } else {
+                    // A repair model may echo only a protected test file. Once the source already exists,
+                    // retain that implementation and rerun the build against the factory-authored tests.
+                    merged = agentInput;
+                }
                 sourceValidator.validateComplete(plan, merged);
                 Map<String, String> previousFiles = state.files();
                 changedPaths = merged.entrySet().stream()
@@ -160,6 +173,12 @@ public class BackendStageHandler implements GenerationStageHandler {
                 + ". The bounded build log is .factory/backend-build.log. Last generated paths and hashes are recorded in "
                 + BACKEND_MANIFEST + ". Details: " + safeDetail(build.details()), "BACKEND",
                 "Generated backend Maven tests must pass.");
+    }
+
+    private boolean isAuthoredTestEcho(BackendGeneration.GeneratedFile file, Map<String, String> tests) {
+        if (file == null || file.path() == null || !file.path().startsWith("backend/src/test/java/")) return false;
+        if (tests.containsKey(file.path())) return true;
+        throw new IllegalArgumentException("Backend agent attempted to change authored test file " + file.path() + ".");
     }
 
     private Path safeWorkspace(Path workspace) {
@@ -288,6 +307,13 @@ public class BackendStageHandler implements GenerationStageHandler {
                         "BackendRepositoryMismatch");
             }
             result.put(path, repository);
+        }
+        for (var entry : crudSources.create(plan).entrySet()) {
+            if (result.containsKey(entry.getKey()) && !entry.getValue().equals(result.get(entry.getKey()))) {
+                throw rejected("The saved entity or request DTO differs from the plan-derived data contract.",
+                        "BackendModelMismatch");
+            }
+            result.put(entry.getKey(), entry.getValue());
         }
         String exceptionHandlerPath = "backend/src/main/java/generated/app/ApiExceptionHandler.java";
         String exceptionHandler = exceptionHandlers.create();

@@ -12,6 +12,9 @@ public final class BackendNames {
             "float", "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native", "new",
             "package", "private", "protected", "public", "return", "short", "static", "strictfp", "super", "switch", "synchronized",
             "this", "throw", "throws", "transient", "try", "void", "volatile", "while", "record", "sealed", "permits", "var");
+    private static final Set<String> SQL_RESERVED_COLUMNS = Set.of("year", "user", "value", "values", "order", "group", "select",
+            "from", "where", "table", "column", "index", "key", "primary", "foreign", "references", "check", "constraint",
+            "limit", "offset", "timestamp", "date", "time", "interval", "schema", "rank", "start", "end", "level", "path");
 
     private BackendNames() {}
 
@@ -34,7 +37,8 @@ public final class BackendNames {
     }
 
     public static String columnName(String value) {
-        return Arrays.stream(tokens(value)).map(token -> token.toLowerCase(Locale.ROOT)).collect(Collectors.joining("_"));
+        String column = Arrays.stream(tokens(value)).map(token -> token.toLowerCase(Locale.ROOT)).collect(Collectors.joining("_"));
+        return SQL_RESERVED_COLUMNS.contains(column) ? column + "_value" : column;
     }
 
     public static String tableName(String entityName) {
@@ -94,7 +98,7 @@ public final class BackendNames {
         if (type == null) throw new IllegalArgumentException("CRUD field type is required.");
         return switch (type.trim().toLowerCase(Locale.ROOT)) {
             case "string", "text", "email", "url" -> "string";
-            case "int", "integer" -> "integer";
+            case "int", "integer", "count", "counter", "quantity" -> "integer";
             case "long" -> "long";
             case "number", "decimal", "float", "double" -> "number";
             case "bool", "boolean" -> "boolean";

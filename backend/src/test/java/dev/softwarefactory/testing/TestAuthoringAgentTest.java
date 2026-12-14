@@ -11,6 +11,7 @@ import dev.softwarefactory.testing.TestAuthoringManifest.AuthoredTest;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,16 +41,101 @@ class TestAuthoringAgentTest {
     }
 
     @Test
-    void rejectsCriteriaWithoutAutomatedCoverageOrManualReason() throws Exception {
+    void reconstructsOmittedCriteriaFromTheValidatedPlanAndAuthoredTests() throws Exception {
         TestAuthoringManifest incomplete = new TestAuthoringManifest("1.0", "1.0", List.of(),
                 TestAuthoringFixtures.manifest().tests());
-        TestAuthoringAgent agent = agent((system, user) -> write(incomplete));
+        AtomicInteger calls = new AtomicInteger();
 
-        TestAuthoringException error = assertThrows(TestAuthoringException.class,
-                () -> agent.author(TestAuthoringFixtures.plan()));
+        TestAuthoringManifest result = agent((system, user) -> {
+            calls.incrementAndGet();
+            return write(incomplete);
+        }).author(TestAuthoringFixtures.plan());
 
-        assertTrue(error.getMessage().contains("account for every plan criterion"));
-        assertTrue(!error.retryable());
+        assertEquals(TestAuthoringFixtures.manifest().criteria(), result.criteria());
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void reconcilesDuplicateAndUnknownDispositionIdsToTheExactPlanCriteria() throws Exception {
+        ImplementationPlan basePlan = TestAuthoringFixtures.plan();
+        ImplementationPlan plan = new ImplementationPlan(basePlan.schemaVersion(), basePlan.appName(), basePlan.purpose(),
+                basePlan.sourceRequirementIds(), basePlan.entities(), basePlan.apiOperations(), basePlan.pages(),
+                List.of(basePlan.acceptanceCriteria().getFirst(),
+                        new ImplementationPlan.AcceptanceCriterion("AC-2", "No payment integrations are included.", List.of("constraint:no payments"))),
+                basePlan.assumptions(), basePlan.unsupportedRequirements(), basePlan.blockers(), basePlan.dependencies());
+        TestAuthoringManifest response = new TestAuthoringManifest("1.0", "1.0", List.of(
+                new TestAuthoringManifest.CriterionDisposition("invented-id", "AUTOMATED", ""),
+                new TestAuthoringManifest.CriterionDisposition("AC-1", "AUTOMATED", ""),
+                new TestAuthoringManifest.CriterionDisposition("AC-1", "MANUAL", "Duplicate model entry.")),
+                TestAuthoringFixtures.manifest().tests());
+
+        TestAuthoringManifest result = agent((system, user) -> write(response)).author(plan);
+
+        assertEquals(List.of("AC-1", "AC-2"), result.criteria().stream()
+                .map(TestAuthoringManifest.CriterionDisposition::criterionId).toList());
+        assertEquals("AUTOMATED", result.criteria().get(0).disposition());
+        assertEquals("MANUAL", result.criteria().get(1).disposition());
+        assertTrue(result.criteria().get(1).reason().contains("human review"));
+    }
+
+    @Test
+    void repairsDuplicateTestPathsWhenTheModelRepeatsAFile() throws Exception {
+        TestAuthoringManifest expected = TestAuthoringFixtures.manifest();
+        java.util.ArrayList<AuthoredTest> duplicatedTests = new java.util.ArrayList<>(expected.tests());
+        duplicatedTests.add(expected.tests().get(2));
+        TestAuthoringManifest duplicatePath = new TestAuthoringManifest("1.0", "1.0", expected.criteria(), duplicatedTests);
+        AtomicInteger calls = new AtomicInteger();
+
+        TestAuthoringManifest result = agent((system, user) -> {
+            calls.incrementAndGet();
+            return write(duplicatePath);
+        }).author(TestAuthoringFixtures.plan());
+
+        assertEquals(1, calls.get());
+        assertEquals(result.tests().size(), result.tests().stream().map(AuthoredTest::path).distinct().count());
+        AuthoredTest renamed = result.tests().getLast();
+        assertEquals("frontend/src/LibraryGenerated2.test.jsx", renamed.path());
+    }
+
+    @Test
+    void renamesJavascriptTestFilesThatContainJsx() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        AuthoredTest component = base.tests().stream().filter(test -> "FRONTEND_COMPONENT".equals(test.kind()))
+                .findFirst().orElseThrow();
+        AuthoredTest jsxInJs = new AuthoredTest("frontend/src/Library.test.js", component.kind(), component.criterionIds(),
+                component.pageNames(), component.apiChecks(), component.expectedInitialStatus(),
+                "import { render, screen } from '@testing-library/react';\n"
+                        + "it('renders Library', () => { render(<main><h1>Library</h1></main>); "
+                        + "expect(screen.getByRole('heading', { name: 'Library' })).toBeInTheDocument(); });\n");
+        TestAuthoringManifest invalid = replace(base, base.tests().indexOf(component), jsxInJs);
+
+        TestAuthoringManifest result = agent((system, user) -> write(invalid)).author(TestAuthoringFixtures.plan());
+
+        AuthoredTest normalized = result.tests().stream().filter(test -> "FRONTEND_COMPONENT".equals(test.kind()))
+                .findFirst().orElseThrow();
+        assertEquals("frontend/src/Library.test.jsx", normalized.path());
+        assertTrue(normalized.contents().contains("render(<main>"));
+    }
+
+    @Test
+    void rewritesComponentTestsThatImportUnplannedScreenModulesToUseApp() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        AuthoredTest component = base.tests().stream().filter(test -> "FRONTEND_COMPONENT".equals(test.kind()))
+                .findFirst().orElseThrow();
+        AuthoredTest unsupportedModule = new AuthoredTest(component.path(), component.kind(), component.criterionIds(),
+                component.pageNames(), component.apiChecks(), component.expectedInitialStatus(),
+                "import { render } from '@testing-library/react';\n"
+                        + "import Library from './Library';\n"
+                        + "it('renders Library', () => { render(<Library />); });\n");
+        TestAuthoringManifest invalid = replace(base, base.tests().indexOf(component), unsupportedModule);
+
+        TestAuthoringManifest result = agent((system, user) -> write(invalid)).author(TestAuthoringFixtures.plan());
+
+        AuthoredTest normalized = result.tests().stream().filter(test -> "FRONTEND_COMPONENT".equals(test.kind()))
+                .findFirst().orElseThrow();
+        assertTrue(normalized.contents().contains("import App from './App.jsx'"));
+        assertTrue(normalized.contents().contains("name: \"Saved books\""));
+        assertTrue(!normalized.contents().contains("import Library from './Library'"));
     }
 
     @Test
@@ -86,7 +172,7 @@ class TestAuthoringAgentTest {
     }
 
     @Test
-    void rejectsPathTraversalAndApiOperationsOutsideTheContract() throws Exception {
+    void rejectsPathTraversalAndReplacesUnplannedBackendIntegrationOperations() throws Exception {
         TestAuthoringManifest valid = TestAuthoringFixtures.manifest();
         AuthoredTest original = valid.tests().getFirst();
         AuthoredTest escaped = new AuthoredTest("backend/src/test/java/../../../../outside.java", original.kind(),
@@ -99,8 +185,11 @@ class TestAuthoringAgentTest {
                 List.of(new TestAuthoringManifest.ApiCheck("DELETE", "/api/admin")), original.expectedInitialStatus(),
                 original.contents().replace("/api/books", "/api/admin"));
         TestAuthoringManifest badApi = replace(valid, 0, wrongContract);
-        assertTrue(assertThrows(TestAuthoringException.class, () -> agent((s, u) -> write(badApi))
-                .author(TestAuthoringFixtures.plan())).getMessage().contains("outside the validated contract"));
+        TestAuthoringManifest normalized = agent((s, u) -> write(badApi)).author(TestAuthoringFixtures.plan());
+        AuthoredTest generated = normalized.tests().stream()
+                .filter(test -> "BACKEND_INTEGRATION".equals(test.kind())).findFirst().orElseThrow();
+        assertEquals(List.of(new TestAuthoringManifest.ApiCheck("GET", "/api/books")), generated.apiChecks());
+        assertTrue(!generated.contents().contains("/api/admin"));
     }
 
     @Test
@@ -108,13 +197,277 @@ class TestAuthoringAgentTest {
         TestAuthoringManifest valid = TestAuthoringFixtures.manifest();
         TestAuthoringManifest noFrontendApi = replace(valid, 1, new AuthoredTest("frontend/src/books.api.test.jsx",
                 "FRONTEND_COMPONENT", List.of("AC-1"), List.of("Library"), List.of(), "RED", "it('test',()=>{});"));
-        assertTrue(assertThrows(TestAuthoringException.class, () -> agent((s, u) -> write(noFrontendApi))
-                .author(TestAuthoringFixtures.plan())).getMessage().contains("no frontend API test"));
+        TestAuthoringManifest completed = agent((s, u) -> write(noFrontendApi)).author(TestAuthoringFixtures.plan());
+        AuthoredTest contractTest = completed.tests().stream()
+                .filter(test -> "FRONTEND_API".equals(test.kind()))
+                .filter(test -> test.path().startsWith("frontend/src/factory-api-contract"))
+                .findFirst().orElseThrow();
+        assertTrue(contractTest.apiChecks().contains(new TestAuthoringManifest.ApiCheck("GET", "/api/books")));
+        assertTrue(contractTest.contents().contains("apiRequest"));
 
         TestAuthoringManifest noEndToEnd = new TestAuthoringManifest("1.0", "1.0", valid.criteria(),
                 valid.tests().stream().filter(test -> !"E2E".equals(test.kind())).toList());
-        assertTrue(assertThrows(TestAuthoringException.class, () -> agent((s, u) -> write(noEndToEnd))
-                .author(TestAuthoringFixtures.plan())).getMessage().contains("end-to-end test scenario"));
+        TestAuthoringManifest withGeneratedUiJourney = agent((s, u) -> write(noEndToEnd))
+                .author(TestAuthoringFixtures.plan());
+        AuthoredTest generatedJourney = withGeneratedUiJourney.tests().stream()
+                .filter(test -> "E2E".equals(test.kind()))
+                .filter(test -> test.path().startsWith("e2e/factory-generated-ui"))
+                .findFirst().orElseThrow();
+        assertTrue(generatedJourney.contents().contains("Save changes"));
+        assertTrue(generatedJourney.contents().contains("dialog.accept"));
+    }
+
+    @Test
+    void acceptsApiTestThatUsesSharedClientWithoutInlineRouteLiteral() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        AuthoredTest apiTest = base.tests().get(1);
+        AuthoredTest sharedClientTest = new AuthoredTest(apiTest.path(), apiTest.kind(), apiTest.criterionIds(),
+                apiTest.pageNames(), apiTest.apiChecks(), apiTest.expectedInitialStatus(),
+                "it('calls the shared books client', () => { expect(booksApi.list).toBeDefined(); });\n");
+        TestAuthoringManifest manifest = replace(base, 1, sharedClientTest);
+
+        assertEquals(manifest, agent((s, u) -> write(manifest)).author(TestAuthoringFixtures.plan()));
+    }
+
+    @Test
+    void acceptsParameterizedFrontendTestCases() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        AuthoredTest original = base.tests().get(1);
+        AuthoredTest parameterized = new AuthoredTest(original.path(), original.kind(), original.criterionIds(),
+                original.pageNames(), original.apiChecks(), original.expectedInitialStatus(),
+                "it.each([1, 2])('calls the shared API client', value => { expect(value).toBeGreaterThan(0); });\n");
+        TestAuthoringManifest manifest = replace(base, 1, parameterized);
+
+        assertEquals(manifest, agent((s, u) -> write(manifest)).author(TestAuthoringFixtures.plan()));
+    }
+
+    @Test
+    void replacesUnsupportedSpringContextTestsWithExecutableContractCoverage() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        AuthoredTest broken = new AuthoredTest("backend/src/test/java/generated/app/book/BookControllerTest.java",
+                "BACKEND_UNIT", List.of("AC-1"), List.of(), List.of(), "RED",
+                "import org.springframework.boot.test.autoconfigure.webmvc.WebMvcTest;\n@WebMvcTest\n"
+                        + "class BookControllerTest { @org.junit.jupiter.api.Test void listsBooks() { } }\n");
+        AuthoredTest unconfigured = new AuthoredTest("backend/src/test/java/com/example/book/BookControllerSliceTest.java",
+                "BACKEND_UNIT", List.of("AC-1"), List.of(), List.of(), "RED",
+                "import org.junit.jupiter.api.Test;\nimport org.springframework.boot.test.context.SpringBootTest;\n"
+                        + "import org.springframework.test.web.servlet.MockMvc;\n@SpringBootTest\n"
+                        + "class BookControllerSliceTest { MockMvc mvc; @Test void listsBooks() { } }\n");
+        AuthoredTest configuredMockMvc = new AuthoredTest("backend/src/test/java/com/example/book/BookMockMvcTest.java",
+                "BACKEND_UNIT", List.of("AC-1"), List.of(), List.of(), "RED",
+                "import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;\n"
+                        + "@RunWith(SpringRunner.class)\n@SpringBootTest(classes = generated.app.GeneratedApplication.class)\n"
+                        + "@AutoConfigureMockMvc\nclass BookMockMvcTest { @Autowired MockMvc mvc; "
+                        + "@Test void listsBooks() throws Exception { mvc.perform(get(\"/api/books\")); } }\n");
+        TestAuthoringManifest withInvalidTests = replace(base, 0, broken);
+        java.util.ArrayList<AuthoredTest> invalidTests = new java.util.ArrayList<>(withInvalidTests.tests());
+        invalidTests.add(1, unconfigured);
+        invalidTests.add(2, configuredMockMvc);
+        TestAuthoringManifest modelManifest = new TestAuthoringManifest(withInvalidTests.schemaVersion(),
+                withInvalidTests.planSchemaVersion(), withInvalidTests.criteria(), invalidTests);
+        TestAuthoringManifest result = agent((s, u) -> write(modelManifest))
+                .author(TestAuthoringFixtures.plan());
+
+        AuthoredTest generated = result.tests().stream().filter(test -> "BACKEND_INTEGRATION".equals(test.kind())).findFirst().orElseThrow();
+        assertEquals("backend/src/test/java/generated/app/book/BookContractIntegrationTest.java", generated.path());
+        assertTrue(generated.contents().contains("@SpringBootTest(classes = generated.app.GeneratedApplication.class)"));
+        assertTrue(generated.contents().contains("request(HttpMethod.GET, \"/api/books\")"));
+        assertTrue(!generated.contents().contains("{...}"));
+        assertTrue(result.tests().stream().noneMatch(test -> test.path().endsWith("BookControllerTest.java")));
+        assertTrue(result.tests().stream().noneMatch(test -> test.path().endsWith("BookMockMvcTest.java")));
+        assertTrue(result.tests().stream().noneMatch(test -> test.path().endsWith("BookControllerSliceTest.java")));
+    }
+
+    @Test
+    void generatedPageCoverageAssertsThePlannedVisibleDescription() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        List<AuthoredTest> withoutComponentTest = base.tests().stream()
+                .filter(test -> !"FRONTEND_COMPONENT".equals(test.kind())).toList();
+        TestAuthoringManifest response = new TestAuthoringManifest(base.schemaVersion(), base.planSchemaVersion(),
+                base.criteria(), withoutComponentTest);
+
+        TestAuthoringManifest result = agent((system, user) -> write(response)).author(TestAuthoringFixtures.plan());
+
+        AuthoredTest componentTest = result.tests().stream()
+                .filter(test -> "FRONTEND_COMPONENT".equals(test.kind())).findFirst().orElseThrow();
+        assertTrue(componentTest.contents().contains("name: \"Saved books\""));
+        assertTrue(componentTest.contents().contains("getByRole('heading'"));
+        assertTrue(componentTest.contents().contains("toBeInTheDocument()"));
+    }
+
+    @Test
+    void normalizesConcreteResourceIdsToTheExactContractRouteTemplate() throws Exception {
+        ImplementationPlan basePlan = TestAuthoringFixtures.plan();
+        ImplementationPlan.ApiOperation original = basePlan.apiOperations().getFirst();
+        ImplementationPlan plan = new ImplementationPlan(basePlan.schemaVersion(), basePlan.appName(), basePlan.purpose(),
+                basePlan.sourceRequirementIds(), basePlan.entities(),
+                List.of(new ImplementationPlan.ApiOperation(original.entity(), original.operation(), original.method(),
+                        "/api/books/{bookId}", original.description(), original.sourceRequirementIds(), original.acceptanceCriterionIds())),
+                basePlan.pages(), basePlan.acceptanceCriteria(), basePlan.assumptions(), basePlan.unsupportedRequirements(),
+                basePlan.blockers(), basePlan.dependencies());
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        List<AuthoredTest> tests = base.tests().stream().map(test -> new AuthoredTest(test.path(), test.kind(),
+                test.criterionIds(), test.pageNames(),
+                test.apiChecks().stream().map(check -> new TestAuthoringManifest.ApiCheck(check.method(), "/api/books/1")).toList(),
+                test.expectedInitialStatus(), test.contents())).toList();
+        TestAuthoringManifest concreteId = new TestAuthoringManifest(base.schemaVersion(), base.planSchemaVersion(), base.criteria(), tests);
+
+        TestAuthoringManifest result = agent((s, u) -> write(concreteId)).author(plan);
+
+        assertTrue(result.tests().stream().flatMap(test -> test.apiChecks().stream())
+                .allMatch(check -> "/api/books/{bookId}".equals(check.path())));
+        AuthoredTest generatedIntegration = result.tests().stream()
+                .filter(test -> "BACKEND_INTEGRATION".equals(test.kind())).findFirst().orElseThrow();
+        assertTrue(generatedIntegration.contents().contains("jsonPath(\"$['title']\")"));
+        assertTrue(generatedIntegration.contents().contains("jsonPath(\"$['title']\").value(\"factory-test-created-0\"))"));
+        assertTrue(!generatedIntegration.contents().contains("jsonPath(\"$['\"title\"']\")"));
+    }
+
+    @Test
+    void retriesSeveralTimesWhenAnAutomatedCriterionIsNotLinkedToATest() throws Exception {
+        ImplementationPlan basePlan = TestAuthoringFixtures.plan();
+        ImplementationPlan plan = new ImplementationPlan(basePlan.schemaVersion(), basePlan.appName(), basePlan.purpose(),
+                basePlan.sourceRequirementIds(), basePlan.entities(), basePlan.apiOperations(), basePlan.pages(),
+                List.of(basePlan.acceptanceCriteria().getFirst(),
+                        new ImplementationPlan.AcceptanceCriterion("AC-2", "Reader can open a saved book", List.of())),
+                basePlan.assumptions(), basePlan.unsupportedRequirements(), basePlan.blockers(), basePlan.dependencies());
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        List<TestAuthoringManifest.CriterionDisposition> criteria = List.of(
+                new TestAuthoringManifest.CriterionDisposition("AC-1", "AUTOMATED", ""),
+                new TestAuthoringManifest.CriterionDisposition("AC-2", "AUTOMATED", ""));
+        TestAuthoringManifest uncovered = new TestAuthoringManifest("1.0", "1.0", criteria, base.tests());
+        List<AuthoredTest> linkedTests = new java.util.ArrayList<>(base.tests());
+        AuthoredTest first = linkedTests.getFirst();
+        linkedTests.set(0, new AuthoredTest(first.path(), first.kind(), List.of("AC-1", "AC-2"), first.pageNames(),
+                first.apiChecks(), first.expectedInitialStatus(), first.contents()));
+        TestAuthoringManifest covered = new TestAuthoringManifest("1.0", "1.0", criteria, linkedTests);
+        AtomicInteger calls = new AtomicInteger();
+
+        TestAuthoringManifest result = agent((system, user) -> {
+            int call = calls.getAndIncrement();
+            if (call < 3) return write(uncovered);
+            assertTrue(user.contains("Automated criterion 'AC-2' has no linked test."));
+            return write(covered);
+        }).author(plan);
+
+        assertEquals(covered, result);
+        assertEquals(4, calls.get());
+    }
+
+    @Test
+    void linksOmittedAutomatedScreenCriterionToItsMatchingComponentTest() throws Exception {
+        ImplementationPlan basePlan = TestAuthoringFixtures.plan();
+        ImplementationPlan.Page basePage = basePlan.pages().getFirst();
+        ImplementationPlan plan = new ImplementationPlan(basePlan.schemaVersion(), basePlan.appName(), basePlan.purpose(),
+                basePlan.sourceRequirementIds(), basePlan.entities(), basePlan.apiOperations(),
+                List.of(new ImplementationPlan.Page(basePage.name(), basePage.description(), List.of("feature:View reading list"),
+                        List.of("AC-1"))),
+                List.of(basePlan.acceptanceCriteria().getFirst(),
+                        new ImplementationPlan.AcceptanceCriterion("AC-2", "Reader can see books in the library",
+                                List.of("feature:View reading list"))),
+                basePlan.assumptions(), basePlan.unsupportedRequirements(), basePlan.blockers(), basePlan.dependencies());
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        List<AuthoredTest> testsWithoutPageMetadata = new java.util.ArrayList<>(base.tests());
+        AuthoredTest originalComponent = testsWithoutPageMetadata.get(2);
+        testsWithoutPageMetadata.set(2, new AuthoredTest(originalComponent.path(), originalComponent.kind(),
+                originalComponent.criterionIds(), List.of(), originalComponent.apiChecks(),
+                originalComponent.expectedInitialStatus(), originalComponent.contents()));
+        TestAuthoringManifest output = new TestAuthoringManifest("1.0", "1.0",
+                List.of(new TestAuthoringManifest.CriterionDisposition("AC-1", "AUTOMATED", ""),
+                        new TestAuthoringManifest.CriterionDisposition("AC-2", "AUTOMATED", "")), testsWithoutPageMetadata);
+
+        TestAuthoringManifest result = agent((s, u) -> write(output)).author(plan);
+
+        AuthoredTest componentTest = result.tests().stream()
+                .filter(test -> "FRONTEND_COMPONENT".equals(test.kind()))
+                .filter(test -> test.criterionIds().contains("AC-2")).findFirst().orElseThrow();
+        assertTrue(componentTest.pageNames().contains("Library"));
+    }
+
+    @Test
+    void replacesDescribeOnlyFrontendComponentSuiteWithExecutableShellTest() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        List<AuthoredTest> malformedTests = base.tests().stream().map(test ->
+                "FRONTEND_COMPONENT".equals(test.kind())
+                        ? new AuthoredTest("frontend/src/screens/Library.test.jsx", test.kind(), test.criterionIds(),
+                                test.pageNames(), test.apiChecks(), test.expectedInitialStatus(),
+                                "import { describe } from 'vitest'; describe('Library', () => {});\n")
+                        : test).toList();
+        TestAuthoringManifest malformed = new TestAuthoringManifest(base.schemaVersion(), base.planSchemaVersion(),
+                base.criteria(), malformedTests);
+
+        TestAuthoringManifest result = agent((system, user) -> write(malformed)).author(TestAuthoringFixtures.plan());
+
+        AuthoredTest componentTest = result.tests().stream()
+                .filter(test -> "FRONTEND_COMPONENT".equals(test.kind())).findFirst().orElseThrow();
+        assertEquals("frontend/src/screens/Library.test.jsx", componentTest.path());
+        assertTrue(componentTest.contents().contains("import App from '../App.jsx'"));
+        assertTrue(componentTest.contents().contains("it('renders the planned screen'"));
+        assertTrue(componentTest.contents().contains("name: \"Saved books\""));
+        assertEquals(List.of("AC-1"), componentTest.criterionIds());
+        assertEquals(List.of("Library"), componentTest.pageNames());
+    }
+
+    @Test
+    void createsConcreteScreenTestsForUncoveredPlannedPages() throws Exception {
+        ImplementationPlan basePlan = TestAuthoringFixtures.plan();
+        ImplementationPlan plan = new ImplementationPlan(basePlan.schemaVersion(), basePlan.appName(), basePlan.purpose(),
+                basePlan.sourceRequirementIds(), basePlan.entities(), basePlan.apiOperations(),
+                List.of(basePlan.pages().getFirst(), new ImplementationPlan.Page("Add Book", "Create a saved book",
+                        List.of("screen:Add Book"), List.of("AC-2"))),
+                List.of(basePlan.acceptanceCriteria().getFirst(), new ImplementationPlan.AcceptanceCriterion(
+                        "AC-2", "Reader can open the Add Book screen", List.of("screen:Add Book"))),
+                basePlan.assumptions(), basePlan.unsupportedRequirements(), basePlan.blockers(), basePlan.dependencies());
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        TestAuthoringManifest candidate = new TestAuthoringManifest("1.0", "1.0",
+                List.of(new TestAuthoringManifest.CriterionDisposition("AC-1", "AUTOMATED", ""),
+                        new TestAuthoringManifest.CriterionDisposition("AC-2", "AUTOMATED", "")), base.tests());
+        AtomicInteger calls = new AtomicInteger();
+
+        TestAuthoringManifest result = agent((system, user) -> {
+            calls.incrementAndGet();
+            return write(candidate);
+        }).author(plan);
+
+        AuthoredTest generated = result.tests().stream()
+                .filter(test -> "FRONTEND_COMPONENT".equals(test.kind()))
+                .filter(test -> test.pageNames().contains("Add Book")).findFirst().orElseThrow();
+        assertEquals(List.of("AC-2"), generated.criterionIds());
+        assertTrue(generated.contents().contains("name: \"Create a saved book\""));
+        assertTrue(generated.contents().contains("getByRole('heading'"));
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void normalizesBackendUnitTestClassNamesToMavenTestConventions() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        List<AuthoredTest> tests = new java.util.ArrayList<>(base.tests());
+        tests.add(new AuthoredTest("backend/src/test/java/com/example/GarageManagerControllerTests.java",
+                "BACKEND_UNIT", List.of("AC-1"), List.of(), List.of(), "RED",
+                "package com.example;\nimport org.junit.jupiter.api.Test;\n"
+                        + "class GarageManagerControllerTests { @Test void generatedCase() {} }\n"));
+        TestAuthoringManifest candidate = new TestAuthoringManifest(base.schemaVersion(), base.planSchemaVersion(),
+                base.criteria(), tests);
+
+        TestAuthoringManifest result = agent((system, user) -> write(candidate)).author(TestAuthoringFixtures.plan());
+
+        AuthoredTest normalized = result.tests().stream().filter(test -> "BACKEND_UNIT".equals(test.kind()))
+                .findFirst().orElseThrow();
+        assertEquals("backend/src/test/java/com/example/GarageManagerControllerTest.java", normalized.path());
+        assertTrue(normalized.contents().contains("class GarageManagerControllerTest"));
+    }
+
+    @Test
+    void promotesManualCriterionWhenTheManifestAlreadyLinksAnAutomatedTest() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        TestAuthoringManifest inconsistent = new TestAuthoringManifest("1.0", "1.0",
+                List.of(new TestAuthoringManifest.CriterionDisposition("AC-1", "MANUAL", "Requires manual review.")),
+                base.tests());
+
+        TestAuthoringManifest result = agent((s, u) -> write(inconsistent)).author(TestAuthoringFixtures.plan());
+
+        assertEquals("AUTOMATED", result.criteria().getFirst().disposition());
+        assertEquals("", result.criteria().getFirst().reason());
     }
 
     private TestAuthoringAgent agent(dev.softwarefactory.agents.AgentModel model) throws Exception {

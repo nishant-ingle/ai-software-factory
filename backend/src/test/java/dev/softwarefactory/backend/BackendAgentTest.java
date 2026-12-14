@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -59,6 +60,22 @@ class BackendAgentTest {
         assertThrows(IllegalArgumentException.class, () -> new BackendSourceValidator().validateDelta(secret.generate(
                 GeneratedBookFixture.plan(), new BackendApiContractWriter(json).create(GeneratedBookFixture.plan()),
                 Map.of("test.java", "test"), Map.of(), null).files()));
+    }
+
+    @Test
+    void asksForOneFormatCorrectionWhenTheModelReturnsMalformedJson() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        AtomicInteger calls = new AtomicInteger();
+        BackendAgent agent = agent(json, (system, user) -> calls.getAndIncrement() == 0
+                ? "{not valid json"
+                : generation(json, GeneratedBookFixture.generatedAgentFiles()));
+
+        BackendGeneration result = agent.generate(GeneratedBookFixture.plan(),
+                new BackendApiContractWriter(json).create(GeneratedBookFixture.plan()),
+                Map.of(GeneratedBookFixture.TEST_PATH, GeneratedBookFixture.integrationTest()), Map.of(), null);
+
+        assertEquals(2, calls.get());
+        assertEquals(4, result.files().size());
     }
 
     private BackendAgent agent(ObjectMapper json, dev.softwarefactory.agents.AgentModel model) throws Exception {

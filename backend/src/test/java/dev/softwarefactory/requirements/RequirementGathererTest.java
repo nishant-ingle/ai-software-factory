@@ -46,17 +46,82 @@ class RequirementGathererTest {
     }
 
     @Test
-    void rejectsMalformedModelDraftWithoutReturningItAsAValidTurn() throws Exception {
+    void repairsIncompleteModelDraftBeforeReturningTheTurn() throws Exception {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        String content = "{\"reply\":\"Tell me more\",\"draft\":{\"purpose\":\"Track books\"}}";
+        String incomplete = "{\"reply\":\"Tell me more\",\"draft\":{\"purpose\":\"Track books\"}}";
+        String corrected = json.writeValueAsString(Map.of("reply", "What kind of books?", "draft", completeDraft()));
+        server.expect(requestTo("http://ollama.test/api/chat"))
+                .andRespond(withSuccess(json.writeValueAsString(Map.of("message", Map.of("content", incomplete))), MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://ollama.test/api/chat"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("complete corrected JSON object")))
+                .andRespond(withSuccess(json.writeValueAsString(Map.of("message", Map.of("content", corrected))), MediaType.APPLICATION_JSON));
+        RequirementGatherer gatherer = new RequirementGatherer(builder, json, "ollama", "llama3.2:3b",
+                "https://api.openai.com/v1", "", "http://ollama.test");
+
+        RequirementGatherer.Turn turn = gatherer.respond("Book tracker", RequirementDraft.empty(), List.of(), null);
+
+        assertEquals("What kind of books?", turn.reply());
+        assertEquals(List.of("What kind of books?"), turn.draft().openQuestions());
+        server.verify();
+    }
+
+    @Test
+    void turnsQuestionsAndMissingRequiredDetailsIntoOpenQuestions() throws Exception {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        Map<String, Object> draft = new java.util.HashMap<>(completeDraft());
+        draft.put("appName", "");
+        draft.put("purpose", "");
+        String content = json.writeValueAsString(Map.of("reply", "Who will use the app?", "draft", draft));
         server.expect(requestTo("http://ollama.test/api/chat"))
                 .andRespond(withSuccess(json.writeValueAsString(Map.of("message", Map.of("content", content))), MediaType.APPLICATION_JSON));
         RequirementGatherer gatherer = new RequirementGatherer(builder, json, "ollama", "llama3.2:3b",
                 "https://api.openai.com/v1", "", "http://ollama.test");
 
-        assertThrows(RequirementGatherer.GathererUnavailableException.class,
+        RequirementGatherer.Turn turn = gatherer.respond("Book tracker", RequirementDraft.empty(), List.of(), null);
+
+        assertEquals(List.of("Who will use the app?",
+                "What would you like to name the app, and what should it help its users do?"), turn.draft().openQuestions());
+        org.junit.jupiter.api.Assertions.assertTrue(turn.reply().contains("what would you like to name the app"));
+        server.verify();
+    }
+
+    @Test
+    void doesNotBlockOnAGenericAnythingElseInvitation() throws Exception {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        Map<String, Object> draft = new java.util.HashMap<>(completeDraft());
+        draft.put("openQuestions", List.of("Is there anything else you would like to revise or add?"));
+        String content = json.writeValueAsString(Map.of(
+                "reply", "Is there anything else you would like to revise or add?", "draft", draft));
+        server.expect(requestTo("http://ollama.test/api/chat"))
+                .andRespond(withSuccess(json.writeValueAsString(Map.of("message", Map.of("content", content))), MediaType.APPLICATION_JSON));
+        RequirementGatherer gatherer = new RequirementGatherer(builder, json, "ollama", "llama3.2:3b",
+                "https://api.openai.com/v1", "", "http://ollama.test");
+
+        RequirementGatherer.Turn turn = gatherer.respond("Book tracker", RequirementDraft.empty(), List.of(), null);
+
+        assertEquals(List.of(), turn.draft().openQuestions());
+        server.verify();
+    }
+
+    @Test
+    void reportsAnActionableErrorWhenCorrectionIsStillMalformed() throws Exception {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        String incomplete = "{\"reply\":\"Tell me more\",\"draft\":{\"purpose\":\"Track books\"}}";
+        String response = json.writeValueAsString(Map.of("message", Map.of("content", incomplete)));
+        server.expect(requestTo("http://ollama.test/api/chat")).andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://ollama.test/api/chat")).andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
+        RequirementGatherer gatherer = new RequirementGatherer(builder, json, "ollama", "llama3.2:3b",
+                "https://api.openai.com/v1", "", "http://ollama.test");
+
+        RequirementGatherer.GathererUnavailableException error = assertThrows(
+                RequirementGatherer.GathererUnavailableException.class,
                 () -> gatherer.respond("Book tracker", RequirementDraft.empty(), List.of(), null));
+
+        assertEquals(true, error.getMessage().contains("after one correction attempt"));
         server.verify();
     }
 
@@ -70,6 +135,11 @@ class RequirementGathererTest {
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("Authorization", "Bearer test-key"))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("o4-mini")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("max_completion_tokens")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("requirements_turn")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("json_schema")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("additionalProperties")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("optional")))
                 .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
         RequirementGatherer gatherer = new RequirementGatherer(builder, json, "openai", "o4-mini",
                 "https://openai.test/v1", "test-key", "http://ollama.test");
@@ -82,7 +152,7 @@ class RequirementGathererTest {
 
     private Map<String, Object> completeDraft() {
         return Map.of("appName", "Book reader", "purpose", "Track books", "users", List.of("Reader"),
-                "entities", List.of(Map.of("name", "Book", "fields", List.of(Map.of("name", "title", "type", "string")))),
+                "entities", List.of(Map.of("name", "Book", "fields", List.of(Map.of("name", "title", "type", "string", "optional", false)))),
                 "features", List.of("Add books"), "screens", List.of("Library"), "authentication", "None",
                 "constraints", List.of(), "assumptions", List.of(), "openQuestions", List.of());
     }

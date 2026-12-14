@@ -149,3 +149,17 @@ npm --prefix frontend run build
 ```
 
 The CRUD template has its own frontend and backend checks under `templates/crud-app/`.
+
+## Browser end-to-end acceptance
+
+The Playwright journey in `frontend/e2e/factory-journey.spec.js` uses Chromium to operate the actual UI and API. It creates a water tracker, revises it into a garage vehicle manager, adds fields in a second revision, and verifies that all three confirmed runs complete with passing quality reports and separate downloadable projects. It uses the configured live LLM provider and performs three full generation runs, so it takes longer and consumes model/build resources than the unit suites.
+
+Start Temporal and the API as described above. For safe repeatable runs, use a temporary `FACTORY_DB_URL` and `FACTORY_WORKSPACE_ROOT`, and a disposable Temporal dev database. Then install the browser and run:
+
+```bash
+npm --prefix frontend ci
+npx --prefix frontend exec playwright install chromium
+npm --prefix frontend run test:e2e
+```
+
+Playwright starts the Vite UI automatically. The API must be reachable at `http://127.0.0.1:8080`; set `FACTORY_E2E_API_URL` or `FACTORY_E2E_UI_URL` if you use different addresses. On a failure, Playwright saves a trace, screenshot, and video under `frontend/test-results/`.

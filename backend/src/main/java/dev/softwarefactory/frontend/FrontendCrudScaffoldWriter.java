@@ -57,7 +57,7 @@ public class FrontendCrudScaffoldWriter {
             }
             List<Map<String, Object>> fields = entity.fields().stream().map(field -> Map.<String, Object>of(
                     "name", field.name(), "label", label(field.name()), "type", BackendNames.normalizeType(field.type()),
-                    "required", true)).toList();
+                    "required", !field.optional())).toList();
             entities.add(Map.of("name", entity.name(), "label", entity.name(), "plural", plural(entity.name()),
                     "fields", fields, "operations", operations));
         }

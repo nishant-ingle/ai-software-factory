@@ -61,7 +61,7 @@ final class GeneratedBookFixture {
                     void supportsCrudAndRejectsInvalidInput() throws Exception {
                         try (ConfigurableApplicationContext app = new SpringApplicationBuilder(GeneratedApplication.class)
                                 .properties("server.port=0", "spring.datasource.url=jdbc:h2:mem:booktest;DB_CLOSE_DELAY=-1")
-                                .run()) {
+                                .run("--server.port=0")) {
                             int port = ((WebServerApplicationContext) app).getWebServer().getPort();
                             URI base = URI.create("http://localhost:" + port + "/api/books");
                             HttpResponse<String> created = send("POST", base, "{\\\"title\\\":\\\"Dune\\\",\\\"rating\\\":5}");

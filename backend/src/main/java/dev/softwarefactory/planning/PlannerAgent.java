@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class PlannerAgent {
+    private static final int MAX_CORRECTION_ATTEMPTS = 1;
     private static final Set<String> REQUIRED_ROOT_FIELDS = Set.of("schemaVersion", "appName", "purpose",
             "sourceRequirementIds", "entities", "apiOperations", "pages", "acceptanceCriteria", "assumptions",
             "unsupportedRequirements", "blockers", "dependencies");
@@ -41,34 +42,53 @@ public class PlannerAgent {
         String systemPrompt = systemPrompt(profile);
         String userPrompt = userPrompt(confirmedRequirements, sources);
         String content = model.complete(systemPrompt, userPrompt);
-        try {
-            JsonNode output = json.readTree(content);
-            validateShape(output);
-            ImplementationPlan plan = json.readerFor(ImplementationPlan.class)
-                    .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(output);
-            return validator.validate(confirmedRequirements, plan);
-        } catch (PlanningException error) {
-            throw error;
-        } catch (JsonProcessingException error) {
-            throw new PlanningException("Planner returned invalid JSON or a plan that does not match schema version 1.0.", false, error);
-        } catch (Exception error) {
-            throw new PlanningException("Planner output could not be validated against schema version 1.0.", false, error);
+        PlanningException validationFailure = null;
+        for (int attempt = 0; attempt <= MAX_CORRECTION_ATTEMPTS; attempt++) {
+            try {
+                JsonNode output = json.readTree(content);
+                validateShape(output);
+                ImplementationPlan plan = json.readerFor(ImplementationPlan.class)
+                        .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(output);
+                plan = validator.completeSafeTraceabilityGaps(confirmedRequirements, plan);
+                return validator.validate(confirmedRequirements, plan);
+            } catch (PlanningException error) {
+                if (error.retryable()) throw error;
+                validationFailure = error;
+            } catch (JsonProcessingException error) {
+                validationFailure = new PlanningException(
+                        "Planner returned invalid JSON or a plan that does not match schema version 1.0.", false, error);
+            } catch (Exception error) {
+                validationFailure = new PlanningException(
+                        "Planner output could not be validated against schema version 1.0.", false, error);
+            }
+            if (attempt < MAX_CORRECTION_ATTEMPTS) {
+                String repairSystem = systemPrompt + "\n\nCorrection pass: the previous plan failed validation. Correct every reported issue "
+                        + "against the confirmed requirements and source catalogue. Preserve exact confirmed names, types, and IDs. "
+                        + "Return the complete corrected JSON object only.";
+                String repairPrompt = userPrompt + "\n\nPrevious invalid plan:\n" + content
+                        + "\n\nValidation issue to fix:\n" + validationFailure.getMessage()
+                        + "\nReturn a corrected complete plan. Do not explain the correction.";
+                content = model.complete(repairSystem, repairPrompt);
+            }
         }
+        throw new PlanningException("Planner could not produce a valid plan after one correction attempt: "
+                + validationFailure.getMessage(), false, validationFailure);
     }
 
     private String systemPrompt(String profile) {
         return profile + "\n\n" + "Planning rules:\n"
                 + "- Treat the confirmed snapshot as the only source of truth. Do not invent entities, fields, features, screens, constraints, or assumptions.\n"
-                + "- Preserve the exact confirmed appName, entity/field names and types, and assumption statements.\n"
+                + "- Preserve the exact confirmed appName, entity/field names and types, field optionality, and assumption statements.\n"
                 + "- Use source requirement IDs from the supplied catalogue exactly. Do not create IDs.\n"
                 + "- Every confirmed entity, feature, and requested screen must map to relevant plan elements and acceptance criteria using its supplied source IDs.\n"
                 + "- A plan assumption must exactly repeat a confirmed assumption and cite its assumption source ID.\n"
+                + "- Dependencies are optional metadata. Return an empty dependencies array unless the user explicitly confirmed a dependency; every listed dependency must cite the exact confirmed requirement ID. Do not list ordinary implementation choices such as the default local database.\n"
                 + "- Report needs outside the supported template in unsupportedRequirements with a reason and source IDs. Mark implementation blockers as blocking=true and repeat each in blockers. Do not silently drop unsupported needs.\n"
                 + "- Supported template: Spring Boot REST JSON backend, React web UI, CRUD over confirmed entities and scalar fields, ordinary list/detail/create/edit/delete screens, server-side validation, and local database persistence.\n"
                 + "- For each entity, produce one collection GET and POST route, plus GET, PUT, and DELETE on the matching collection/{identifier} item route. Use the same item path and path-parameter name for all three item operations. Do not add query strings or custom action routes to OpenAPI path keys.\n"
                 + "- Not supported in this MVP unless explicitly supplied by a future epic: authentication/authorization, payments, external service integrations, email/SMS/push notifications, real-time messaging, file upload/storage, background or scheduled jobs, multi-tenancy, and native mobile apps. Report requested unsupported capabilities instead of pretending they are covered.\n"
                 + "- Return one JSON object only. No markdown fences or prose outside JSON. Include every field in the output contract; use empty arrays where there are no entries.\n"
-                + "Output contract: {schemaVersion:string='1.0', appName:string, purpose:string, sourceRequirementIds:string[], entities:[{name:string,description:string,fields:[{name:string,type:string,sourceRequirementIds:string[]}],sourceRequirementIds:string[]}], apiOperations:[{entity:string,operation:string,method:string,path:string,description:string,sourceRequirementIds:string[],acceptanceCriterionIds:string[]}], pages:[{name:string,description:string,sourceRequirementIds:string[],acceptanceCriterionIds:string[]}], acceptanceCriteria:[{id:string,description:string,sourceRequirementIds:string[]}], assumptions:[{statement:string,sourceRequirementIds:string[]}], unsupportedRequirements:[{requirement:string,reason:string,blocking:boolean,sourceRequirementIds:string[]}], blockers:string[], dependencies:[{description:string,sourceRequirementIds:string[]}]}.";
+                + "Output contract: {schemaVersion:string='1.0', appName:string, purpose:string, sourceRequirementIds:string[], entities:[{name:string,description:string,fields:[{name:string,type:string,optional:boolean,sourceRequirementIds:string[]}],sourceRequirementIds:string[]}], apiOperations:[{entity:string,operation:string,method:string,path:string,description:string,sourceRequirementIds:string[],acceptanceCriterionIds:string[]}], pages:[{name:string,description:string,sourceRequirementIds:string[],acceptanceCriterionIds:string[]}], acceptanceCriteria:[{id:string,description:string,sourceRequirementIds:string[]}], assumptions:[{statement:string,sourceRequirementIds:string[]}], unsupportedRequirements:[{requirement:string,reason:string,blocking:boolean,sourceRequirementIds:string[]}], blockers:string[], dependencies:[{description:string,sourceRequirementIds:string[]}]}.";
     }
 
     private String userPrompt(RequirementDraft requirements, List<ImplementationPlan.SourceRequirement> sources) {
@@ -97,10 +117,10 @@ public class PlannerAgent {
         array(output, "blockers", "plan");
         array(output, "dependencies", "plan");
         for (JsonNode entity : output.path("entities")) {
-            object(entity, "entity"); text(entity, "name", "entity"); text(entity, "description", "entity");
+                object(entity, "entity"); text(entity, "name", "entity"); text(entity, "description", "entity");
             array(entity, "fields", "entity"); array(entity, "sourceRequirementIds", "entity");
             for (JsonNode field : entity.path("fields")) {
-                object(field, "field"); text(field, "name", "field"); text(field, "type", "field");
+                object(field, "field"); text(field, "name", "field"); text(field, "type", "field"); bool(field, "optional", "field");
                 array(field, "sourceRequirementIds", "field");
             }
         }

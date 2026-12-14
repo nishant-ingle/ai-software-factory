@@ -29,7 +29,10 @@ Use links relative to the journey file for source files and artifacts. Keep the 
 | [E3B — CRUD app generation](E3B-crud-app-generation/stories.md) | Generate a consistent Spring Boot/React CRUD app against the plan, contract, and tests | E2B, E3A |
 | [E4 — Quality checks](E4-quality-checks/stories.md) | Execute tests, report results, and route failures back to E3B agents | E3A; E3B implementation for execution |
 | [E5 — Dashboard and handoff](E5-dashboard-and-handoff/stories.md) | Provide the user-facing workflow and generated project handoff | E1, E2A, E4 |
+| [E6 — Factory integration tests](E6-integration-tests/stories.md) | Verify real browser journeys across requirements, revisions, Temporal runs, quality results, and project downloads | E1–E5 |
 
 ## MVP delivery order
 
 Complete E1 as a vertical slice first. The factory must not start planning or generation from a draft; only the explicit confirmation action creates the immutable requirements snapshot consumed by later stages. E2A orchestrates the run; E2B validates the plan and API contract; E3A writes tests before E3B prepares the run workspace and its test harnesses, then backend-dev and frontend-dev implement the plan. E4 runs those tests and forms a bounded feedback loop: failures return to the owning E3B agent, followed by rechecks until required criteria pass or the repair limit is reached. Across runs, the default worker capacity is two concurrent generation activities; excess runs queue.
+
+E6 runs the factory as a user would: Playwright drives the UI while the real API, Temporal service, and configured model execute the workflow. It verifies requirements persistence and the multi-revision handoff after E1–E5 are available.

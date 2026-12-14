@@ -31,7 +31,8 @@ class PlanningStageHandlerTest {
     @Test
     void plansFromImmutableConfirmedSnapshotAndWritesSharedRunArtifact() throws Exception {
         RequirementDraft draft = PlanningFixtures.requirements();
-        ImplementationPlan expected = PlanningFixtures.plan(draft);
+        PlanValidator validator = new PlanValidator();
+        ImplementationPlan expected = validator.completeSafeTraceabilityGaps(draft, PlanningFixtures.plan(draft));
         ObjectMapper json = new ObjectMapper();
         String modelOutput = json.writeValueAsString(expected);
         try (HikariDataSource dataSource = database()) {
@@ -39,7 +40,7 @@ class PlanningStageHandlerTest {
             new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(dataSource);
             UUID runId = seedConfirmedRun(db, json, draft, "changed mutable draft must not be used");
             PlannerAgent planner = agentWithOutput(modelOutput, json);
-            PlanningStageHandler handler = new PlanningStageHandler(db, json, planner, new PlanValidator(),
+            PlanningStageHandler handler = new PlanningStageHandler(db, json, planner, validator,
                     new BackendApiContractWriter(json));
             Path workspace = temporaryDirectory.resolve("workspace").resolve(runId.toString());
 

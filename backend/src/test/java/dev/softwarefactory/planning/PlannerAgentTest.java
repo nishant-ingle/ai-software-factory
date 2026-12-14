@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.softwarefactory.requirements.RequirementDraft;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,6 +47,66 @@ class PlannerAgentTest {
 
         assertTrue(error.getMessage().contains("missing required field"));
         assertTrue(!error.retryable());
+    }
+
+    @Test
+    void fillsMissingCriterionForConfirmedScreenWhenPlannerMappedItToPage() throws Exception {
+        RequirementDraftFixture fixture = fixture();
+        RequirementDraft requirements = PlanningFixtures.requirements();
+        ImplementationPlan valid = PlanningFixtures.plan(requirements);
+        String screenSource = "screen:" + requirements.screens().getFirst();
+        var criteriaWithoutScreen = valid.acceptanceCriteria().stream()
+                .map(criterion -> new ImplementationPlan.AcceptanceCriterion(criterion.id(), criterion.description(),
+                        criterion.sourceRequirementIds().stream().filter(source -> !source.equals(screenSource)).toList()))
+                .toList();
+        var pagesWithoutCriterionLinks = valid.pages().stream()
+                .map(page -> page.sourceRequirementIds().contains(screenSource)
+                        ? new ImplementationPlan.Page(page.name(), page.description(), page.sourceRequirementIds(), java.util.List.of())
+                        : page)
+                .toList();
+        var operationsWithMissingSource = valid.apiOperations().stream().map(operation ->
+                new ImplementationPlan.ApiOperation(operation.entity(), operation.operation(), operation.method(), operation.path(),
+                        operation.description(), java.util.List.of(), operation.acceptanceCriterionIds())).toList();
+        ImplementationPlan incompleteTrace = new ImplementationPlan(valid.schemaVersion(), valid.appName(), valid.purpose(),
+                valid.sourceRequirementIds(), valid.entities(), operationsWithMissingSource, pagesWithoutCriterionLinks, criteriaWithoutScreen,
+                valid.assumptions(), valid.unsupportedRequirements(), valid.blockers(), valid.dependencies());
+        String output = fixture.json.writeValueAsString(incompleteTrace);
+        AtomicInteger calls = new AtomicInteger();
+
+        ImplementationPlan result = fixture.agent((system, user) -> {
+            calls.incrementAndGet();
+            return output;
+        }).createPlan(requirements);
+
+        assertEquals(1, calls.get(), "A valid source-derived criterion should avoid a failing repair call.");
+        var generated = result.acceptanceCriteria().stream()
+                .filter(criterion -> criterion.sourceRequirementIds().contains(screenSource)).findFirst().orElseThrow();
+        assertTrue(generated.description().contains(requirements.screens().getFirst()));
+        assertTrue(result.pages().stream().filter(page -> page.sourceRequirementIds().contains(screenSource))
+                .allMatch(page -> page.acceptanceCriterionIds().contains(generated.id())));
+        assertTrue(result.apiOperations().stream().allMatch(operation -> operation.sourceRequirementIds()
+                .contains("entity:" + operation.entity())));
+    }
+
+    @Test
+    void dropsUnreferencedOptionalDependenciesInsteadOfFailingThePlan() throws Exception {
+        RequirementDraftFixture fixture = fixture();
+        RequirementDraft requirements = PlanningFixtures.requirements();
+        ImplementationPlan base = PlanningFixtures.plan(requirements);
+        ImplementationPlan withUnreferencedDependency = new ImplementationPlan(base.schemaVersion(), base.appName(), base.purpose(),
+                base.sourceRequirementIds(), base.entities(), base.apiOperations(), base.pages(), base.acceptanceCriteria(),
+                base.assumptions(), base.unsupportedRequirements(), base.blockers(),
+                java.util.List.of(new ImplementationPlan.PlanDependency("Use the default local database", java.util.List.of())));
+        String output = fixture.json.writeValueAsString(withUnreferencedDependency);
+        AtomicInteger calls = new AtomicInteger();
+
+        ImplementationPlan result = fixture.agent((system, user) -> {
+            calls.incrementAndGet();
+            return output;
+        }).createPlan(requirements);
+
+        assertTrue(result.dependencies().isEmpty());
+        assertEquals(1, calls.get(), "Unreferenced optional metadata should not trigger a model correction call.");
     }
 
     private RequirementDraftFixture fixture() throws Exception {

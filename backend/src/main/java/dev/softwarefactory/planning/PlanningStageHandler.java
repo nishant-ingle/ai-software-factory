@@ -86,8 +86,8 @@ public class PlanningStageHandler implements GenerationStageHandler {
             writeAtomically(metadata.resolve("plan.json"), planContents);
             writeAtomically(metadata.resolve("api-contract.json"), contractContents);
         } catch (IllegalArgumentException error) {
-            throw ApplicationFailure.newNonRetryableFailure("Validated plan cannot produce the shared OpenAPI contract: "
-                    + error.getMessage(), "PlanContractInvalid");
+            throw ApplicationFailure.newNonRetryableFailureWithCause("Validated plan cannot produce the shared OpenAPI contract: "
+                    + error.getMessage(), "PlanContractInvalid", error);
         } catch (IOException error) {
             throw ApplicationFailure.newFailure("Validated plan and shared API contract could not be saved to the run workspace.",
                     "PlanArtifactWriteFailure");

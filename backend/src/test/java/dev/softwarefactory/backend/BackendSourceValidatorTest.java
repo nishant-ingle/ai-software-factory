@@ -1,6 +1,7 @@
 package dev.softwarefactory.backend;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,6 +17,17 @@ class BackendSourceValidatorTest {
     @Test
     void acceptsCompleteBackendWhenEveryRouteMatchesPlanExactly() {
         assertDoesNotThrow(() -> validator.validateComplete(GeneratedBookFixture.plan(), GeneratedBookFixture.generatedFiles()));
+    }
+
+    @Test
+    void readsRouteAttributesWhenMappingsAlsoDeclareConsumesAndProduces() {
+        var source = new LinkedHashMap<>(GeneratedBookFixture.generatedFiles());
+        String path = "backend/src/main/java/generated/app/book/BookController.java";
+        source.put(path, source.get(path)
+                .replace("@PostMapping public", "@PostMapping(consumes = \"application/json\", produces = \"application/json\") public")
+                .replace("@PutMapping(\"/{id}\")", "@PutMapping(value = \"{id}\", consumes = \"application/json\", produces = \"application/json\")"));
+
+        assertDoesNotThrow(() -> validator.validateComplete(GeneratedBookFixture.plan(), source));
     }
 
     @Test
@@ -68,6 +80,15 @@ class BackendSourceValidatorTest {
                         entity.sourceRequirementIds())), plan.apiOperations(), plan.pages(), plan.acceptanceCriteria(), plan.assumptions(),
                 plan.unsupportedRequirements(), plan.blockers(), plan.dependencies());
 
-        assertThrows(IllegalArgumentException.class, () -> new BackendApiContractWriter(new com.fasterxml.jackson.databind.ObjectMapper()).create(invalid));
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new BackendApiContractWriter(new com.fasterxml.jackson.databind.ObjectMapper()).write(invalid));
+        assertTrue(error.getMessage().contains("Unsupported CRUD field type 'money-ish'"));
+    }
+
+    @Test
+    void mapsCounterLikeScalarTypesToInteger() {
+        assertEquals("integer", BackendNames.normalizeType("count"));
+        assertEquals("integer", BackendNames.normalizeType("counter"));
+        assertEquals("integer", BackendNames.normalizeType("quantity"));
     }
 }

@@ -95,6 +95,41 @@ class FrontendStageHandlerTest {
     }
 
     @Test
+    void ignoresModelEchoesOfFactoryOwnedScaffoldFiles() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Path workspace = workspace("factory-file-echo", runId);
+        Map<String, String> responseFiles = new java.util.LinkedHashMap<>(GeneratedBookFrontendFixture.generatedFiles());
+        responseFiles.put("frontend/src/CrudWorkspace.css", "/* model attempted to replace the factory scaffold */");
+        ObjectMapper json = new ObjectMapper();
+        Probe probe = handler(json, List.of(passed()), responseFiles);
+
+        StageResult result = probe.handler().execute(runId, workspace, 1, null);
+
+        assertTrue(result.passed(), result.summary());
+        String expectedFactoryCss = new FrontendCrudScaffoldWriter(json)
+                .create(GeneratedBookFrontendFixture.plan(), new BackendApiContractWriter(json)
+                        .create(GeneratedBookFrontendFixture.plan()))
+                .get("frontend/src/CrudWorkspace.css");
+        assertEquals(expectedFactoryCss, Files.readString(workspace.resolve("frontend/src/CrudWorkspace.css")));
+    }
+
+    @Test
+    void suppliesResponsiveFallbackCssWhenTheAgentImportsButOmitsItsStylesheet() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Path workspace = workspace("missing-app-css", runId);
+        Map<String, String> responseFiles = new java.util.LinkedHashMap<>(GeneratedBookFrontendFixture.generatedFiles());
+        responseFiles.remove(GeneratedBookFrontendFixture.CSS_PATH);
+        Probe probe = handler(new ObjectMapper(), List.of(passed()), responseFiles);
+
+        StageResult result = probe.handler().execute(runId, workspace, 1, null);
+
+        assertTrue(result.passed(), result.summary());
+        String css = Files.readString(workspace.resolve(GeneratedBookFrontendFixture.CSS_PATH));
+        assertTrue(css.contains("body { margin: 0"));
+        assertTrue(css.contains("@media (max-width: 680px)"));
+    }
+
+    @Test
     void reportsBuildFailureWhenTheRepairBudgetIsExhausted() throws Exception {
         UUID runId = UUID.randomUUID();
         Path workspace = workspace("failed", runId);

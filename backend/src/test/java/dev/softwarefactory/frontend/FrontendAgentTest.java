@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -66,5 +67,32 @@ class FrontendAgentTest {
 
         assertThrows(FrontendAgentException.class, () -> agent.generate(GeneratedBookFrontendFixture.plan(),
                 new BackendApiContractWriter(json).create(GeneratedBookFrontendFixture.plan()), Map.of(), Map.of(), null));
+    }
+
+    @Test
+    void asksForOneCorrectionWhenTheModelReturnsAnInvalidResponseEnvelope() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        Path agents = temp.resolve("repair-profiles");
+        Files.createDirectories(agents.resolve("frontend"));
+        Files.writeString(agents.resolve("frontend/AGENTS.md"), "Frontend role");
+        Path shared = temp.resolve("repair-shared.md");
+        Files.writeString(shared, "Shared");
+        String valid = json.writeValueAsString(new FrontendGeneration("1.0", List.of(
+                new FrontendGeneration.GeneratedFile(GeneratedBookFrontendFixture.APP_PATH, GeneratedBookFrontendFixture.app()),
+                new FrontendGeneration.GeneratedFile(GeneratedBookFrontendFixture.CSS_PATH, GeneratedBookFrontendFixture.css()))));
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<String> correctionPrompt = new AtomicReference<>();
+        FrontendAgent agent = new FrontendAgent((system, user) -> {
+            if (calls.getAndIncrement() == 0) return "{\"schemaVersion\":\"1.0\",\"files\":\"not-an-array\"}";
+            correctionPrompt.set(user);
+            return valid;
+        }, new AgentProfileLoader(agents.toString(), shared.toString()), json);
+
+        FrontendGeneration generation = agent.generate(GeneratedBookFrontendFixture.plan(),
+                new BackendApiContractWriter(json).create(GeneratedBookFrontendFixture.plan()), Map.of(), Map.of(), null);
+
+        assertEquals(2, calls.get());
+        assertTrue(correctionPrompt.get().contains("previous response was rejected"));
+        assertEquals(2, generation.files().size());
     }
 }

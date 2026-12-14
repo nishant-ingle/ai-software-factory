@@ -120,20 +120,12 @@ public class IntegrationCheckRunner {
         JsonNode properties = schema.path("properties");
         if (!properties.isObject() || properties.isEmpty()) throw new IOException("Create request schema contains no fields.");
         var payload = json.createObjectNode();
-        properties.fields().forEachRemaining(field -> {
-            JsonNode property = field.getValue();
-            switch (property.path("type").asText()) {
-                case "integer" -> payload.put(field.getKey(), 17);
-                case "number" -> payload.put(field.getKey(), 17.5);
-                case "boolean" -> payload.put(field.getKey(), true);
-                default -> payload.put(field.getKey(), "factory-quality-" + field.getKey());
-            }
-        });
+        properties.fields().forEachRemaining(field -> payload.set(field.getKey(), sampleValue(field.getKey(), field.getValue(), false)));
         JsonNode paths = contract.path("paths");
         var clientOperations = new java.util.TreeSet<String>();
         paths.properties().forEach(path -> path.getValue().properties().forEach(method -> clientOperations.add(method.getKey().toUpperCase(java.util.Locale.ROOT) + " " + path.getKey())));
-        var updated = payload.deepCopy();
-        updated.fields().forEachRemaining(field -> { if (field.getValue().isTextual()) updated.put(field.getKey(), field.getValue().asText() + "-updated"); });
+        var updated = json.createObjectNode();
+        properties.fields().forEachRemaining(field -> updated.set(field.getKey(), sampleValue(field.getKey(), field.getValue(), true)));
         String program = """
                 import { readFile } from 'node:fs/promises';
                 const api = await import('./integration-api-client.mjs');
@@ -166,6 +158,27 @@ public class IntegrationCheckRunner {
         String output = capture.read();
         if (!finished || process.exitValue() != 0) throw new IOException("Frontend API client CRUD smoke failed: " + output);
         log.add(output.trim() + " against backend with isolated in-memory H2 data.");
+    }
+
+    JsonNode sampleValue(String fieldName, JsonNode schema, boolean updated) {
+        String type = schema.path("type").asText();
+        String format = schema.path("format").asText();
+        return switch (type) {
+            case "integer" -> json.getNodeFactory().numberNode(updated ? 18 : 17);
+            case "number" -> json.getNodeFactory().numberNode(updated ? 18.5 : 17.5);
+            case "boolean" -> json.getNodeFactory().booleanNode(!updated);
+            case "string" -> json.getNodeFactory().textNode(switch (format) {
+                // Generated datetime fields are LocalDateTime, so the API expects no UTC suffix.
+                case "date-time" -> updated ? "2025-01-15T13:30:00" : "2025-01-15T12:30:00";
+                case "date" -> updated ? "2025-01-16" : "2025-01-15";
+                case "uuid" -> updated ? "00000000-0000-4000-8000-000000000002" : "00000000-0000-4000-8000-000000000001";
+                case "email" -> updated ? "factory-quality-updated@example.test" : "factory-quality@example.test";
+                case "uri", "url" -> updated ? "https://example.test/quality-updated" : "https://example.test/quality";
+                case "time" -> updated ? "13:30:00" : "12:30:00";
+                default -> "factory-quality-" + fieldName + (updated ? "-updated" : "");
+            });
+            default -> json.getNodeFactory().textNode("factory-quality-" + fieldName + (updated ? "-updated" : ""));
+        };
     }
 
     private static class CompletableFutureCapture {

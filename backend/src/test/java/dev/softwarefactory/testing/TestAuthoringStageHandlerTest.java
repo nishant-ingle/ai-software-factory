@@ -34,11 +34,11 @@ class TestAuthoringStageHandlerTest {
         assertTrue(result.passed());
         assertTrue(result.summary().contains("expected initial RED"));
         assertTrue(result.summary().contains("no tests were executed"));
-        assertTrue(result.summary().contains("backend/src/test/java/generated/BookApiTest.java"));
+        assertTrue(result.summary().contains("backend/src/test/java/generated/app/book/BookContractIntegrationTest.java"));
         assertTrue(result.summary().contains(".factory/test-manifest.json"));
         assertEquals(1, calls.get());
-        assertEquals("package generated; class BookApiTest { @org.junit.jupiter.api.Test void listsBooks() { String route = \"/api/books\"; } }\n",
-                Files.readString(workspace.resolve("backend/src/test/java/generated/BookApiTest.java")));
+        assertTrue(Files.readString(workspace.resolve("backend/src/test/java/generated/app/book/BookContractIntegrationTest.java"))
+                .contains("request(HttpMethod.GET, \"/api/books\")"));
         assertTrue(Files.isRegularFile(workspace.resolve("frontend/src/books.api.test.jsx")));
         assertTrue(Files.isRegularFile(workspace.resolve("frontend/src/Library.test.jsx")));
         assertTrue(Files.isRegularFile(workspace.resolve("e2e/books.spec.ts")));
@@ -55,7 +55,7 @@ class TestAuthoringStageHandlerTest {
     @Test
     void refusesToOverwriteExistingTestFileWithDifferentContents() throws Exception {
         Path workspace = workspaceWithPlan("conflict");
-        Path target = workspace.resolve("backend/src/test/java/generated/BookApiTest.java");
+        Path target = workspace.resolve("backend/src/test/java/generated/app/book/BookContractIntegrationTest.java");
         Files.createDirectories(target.getParent());
         Files.writeString(target, "user-owned test file");
         TestAuthoringStageHandler handler = handler(new ObjectMapper(), new AtomicInteger(), TestAuthoringFixtures.manifest());

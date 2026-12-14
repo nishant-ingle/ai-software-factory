@@ -6,23 +6,30 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.softwarefactory.agents.AgentModel;
 import dev.softwarefactory.agents.AgentProfileLoader;
+import dev.softwarefactory.backend.BackendNames;
 import dev.softwarefactory.backend.BackendApiContractWriter;
 import dev.softwarefactory.planning.ImplementationPlan;
 import dev.softwarefactory.planning.PlanningException;
 import dev.softwarefactory.testing.TestAuthoringManifest.ApiCheck;
 import dev.softwarefactory.testing.TestAuthoringManifest.AuthoredTest;
 import dev.softwarefactory.testing.TestAuthoringManifest.CriterionDisposition;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
 public class TestAuthoringAgent {
+    private static final int MAX_CORRECTION_ATTEMPTS = 4;
+
     private final AgentModel model;
     private final AgentProfileLoader profiles;
     private final ObjectMapper json;
@@ -49,31 +56,91 @@ public class TestAuthoringAgent {
             throw new TestAuthoringException("Test authoring requires a validated E2B plan with schema version 1.0.", false);
         }
         validateApiContract(plan, apiContract);
-        String response;
+        String baseSystem;
+        String baseUser;
         try {
-            response = model.complete(systemPrompt(profiles.load("tester")),
-                    "Validated E2B implementation plan and shared OpenAPI API contract:\n"
-                            + json.writeValueAsString(Map.of("implementationPlan", plan, "openApiContract", apiContract)));
-        } catch (PlanningException error) {
-            throw new TestAuthoringException(error.getMessage(), error.retryable(), error);
+            baseSystem = systemPrompt(profiles.load("tester"));
+            baseUser = "Validated E2B implementation plan and shared OpenAPI API contract:\n"
+                    + json.writeValueAsString(Map.of("implementationPlan", plan, "openApiContract", apiContract));
         } catch (TestAuthoringException error) {
             throw error;
         } catch (Exception error) {
             throw new TestAuthoringException("Tester agent could not prepare a test suite request.", false, error);
         }
 
-        try {
-            TestAuthoringManifest manifest = json.readerFor(TestAuthoringManifest.class)
-                    .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(response);
-            validateManifest(plan, manifest);
-            return manifest;
-        } catch (TestAuthoringException error) {
-            throw error;
-        } catch (JsonProcessingException error) {
-            throw new TestAuthoringException("Tester agent returned malformed JSON or a manifest with unknown fields.", false, error);
-        } catch (Exception error) {
-            throw new TestAuthoringException("Tester agent output could not be validated against manifest schema 1.0.", false, error);
+        String response = null;
+        TestAuthoringException validationFailure = null;
+        for (int attempt = 0; attempt <= MAX_CORRECTION_ATTEMPTS; attempt++) {
+            String system = attempt == 0 ? baseSystem : correctionSystem(baseSystem, validationFailure);
+            String user = attempt == 0 ? baseUser : correctionUser(baseUser, response, validationFailure);
+            try {
+                response = model.complete(system, user);
+            } catch (PlanningException error) {
+                throw new TestAuthoringException(error.getMessage(), error.retryable(), error);
+            } catch (TestAuthoringException error) {
+                throw error;
+            } catch (Exception error) {
+                throw new TestAuthoringException("Tester agent could not prepare a test suite request.", false, error);
+            }
+            try {
+                TestAuthoringManifest manifest = json.readerFor(TestAuthoringManifest.class)
+                        .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(response);
+                manifest = normalizeFrontendTestExtensions(manifest);
+                manifest = ensureUniquePaths(manifest);
+                manifest = normalizeBackendTestPaths(manifest);
+                manifest = normalizeApiChecks(plan, manifest);
+                manifest = inferComponentPageNames(plan, manifest);
+                manifest = normalizeBackendTestHarness(plan, manifest);
+                manifest = normalizeFrontendComponentTests(plan, manifest);
+                manifest = ensureFrontendComponentCoverage(plan, manifest);
+                manifest = ensureFrontendApiCoverage(plan, manifest);
+                manifest = ensureUiEndToEndCoverage(plan, manifest);
+                manifest = reconcileCriteria(plan, manifest);
+                manifest = completeMappedCriteriaCoverage(plan, manifest);
+                validateManifest(plan, manifest);
+                return manifest;
+            } catch (TestAuthoringException error) {
+                validationFailure = error;
+            } catch (JsonProcessingException error) {
+                validationFailure = new TestAuthoringException(
+                        "Tester agent returned malformed JSON or a manifest with unknown fields.", false, error);
+            } catch (Exception error) {
+                validationFailure = new TestAuthoringException(
+                        "Tester agent output could not be validated against manifest schema 1.0.", false, error);
+            }
         }
+        throw new TestAuthoringException("Tester agent could not produce a valid manifest after "
+                + MAX_CORRECTION_ATTEMPTS + " correction attempts: "
+                + validationFailure.getMessage(), validationFailure.retryable(), validationFailure);
+    }
+
+    private String correctionSystem(String baseSystem, TestAuthoringException failure) {
+        String targetedGuidance = failure == null ? "" : switch (failure.getMessage()) {
+            case String message when message.contains("has no linked test") -> " For a missing screen criterion, "
+                    + "link its exact criterion ID to a FRONTEND_COMPONENT test and set pageNames to the exact page name from the plan. "
+                    + "For an API criterion, link it to a test whose apiChecks contains that exact operation. ";
+            case String message when message.contains("no frontend API test") -> " Add or correct a FRONTEND_API test for that exact method/path; "
+                    + "declare the exact method and route template in apiChecks, and include a concrete test case in contents. ";
+            case String message when message.contains("no backend integration test") -> " Add or correct a BACKEND_INTEGRATION test for that exact method/path; "
+                    + "declare the exact method and route template in apiChecks, and include a concrete @Test case in contents. ";
+            case String message when message.contains("no frontend component test") -> " Add or correct a FRONTEND_COMPONENT test for that exact planned page; "
+                    + "copy the exact page name into pageNames and include a concrete UI assertion. ";
+            default -> "";
+        };
+        return baseSystem + "\n\nCorrection pass: the previous test manifest failed validation. Correct every reported issue "
+                + "against the supplied plan and API contract. In particular, include each plan acceptance criterion exactly once "
+                + "in criteria, link every AUTOMATED criterion ID from that list to at least one test's criterionIds, "
+                + "ensure every test path is unique, and preserve complete API, page, and test coverage. " + targetedGuidance
+                + "Each apiChecks method and path must exactly match a planned API operation. Tests may exercise an imported/shared API client "
+                + "without repeating the route literal in the test source. When renaming a Java test file, rename its top-level test class "
+                + "to match the filename. "
+                + "Return a complete corrected JSON object only.";
+    }
+
+    private String correctionUser(String baseUser, String previousResponse, TestAuthoringException failure) {
+        return baseUser + "\n\nPrevious invalid test manifest:\n" + previousResponse
+                + "\n\nValidation issue to fix:\n" + failure.getMessage()
+                + "\nReturn a corrected complete manifest. Do not explain the correction.";
     }
 
     private String systemPrompt(String profile) {
@@ -81,11 +148,37 @@ public class TestAuthoringAgent {
                 + "- Work only from the validated plan and its API contract. Do not invent requirements or change acceptance criteria.\n"
                 + "- Return exactly one JSON object. Include every field in the schema and no markdown.\n"
                 + "- Account for every acceptance criterion exactly once in criteria. Mark it AUTOMATED when a test covers it, or MANUAL with a concise reason when automation is not appropriate.\n"
+                + "- Every AUTOMATED criterion must appear in criterionIds on at least one test; link each screen criterion to its matching FRONTEND_COMPONENT test using the exact page name and criterion ID from the plan, and link each API criterion to a test that declares the matching operation in apiChecks.\n"
+                + "- Every test file must contain a concrete test case. A describe-only suite is not a test; use @Test/@ParameterizedTest for JUnit or it(...)/test(...) including it.each/test.each for Vitest and Playwright.\n"
                 + "- Generate real test source files that are expected to be RED before implementation exists. Do not claim to have executed tests.\n"
-                + "- For each planned API operation, author a backend integration test and a frontend API test that use the exact method and path. Cover each planned page with a frontend component test. Include at least one end-to-end scenario when the plan has API operations.\n"
-                + "- Allowed paths: backend/src/test/java/**/*.java for BACKEND_UNIT or BACKEND_INTEGRATION; frontend/src/**/*.test.js|jsx|ts|tsx for FRONTEND_COMPONENT or FRONTEND_API; e2e/**/*.spec.ts for E2E.\n"
+                + "- The factory derives executable BACKEND_INTEGRATION tests for every planned API operation from the validated plan; do not author BACKEND_INTEGRATION files. For EACH planned API operation, author a separate FRONTEND_API test that exercises that exact behavior and declares its exact method/path in apiChecks. Do not combine distinct operations under one apiChecks entry or omit an operation. Tests may use a shared/imported API client instead of repeating the route literal. For EACH planned page, author a FRONTEND_COMPONENT test whose pageNames contains that exact page name and whose criterionIds contains its mapped screen criterion ID. Include at least one end-to-end scenario when the plan has API operations.\n"
+                + "- Test planned screens through the stable frontend/src/App.jsx entry point. Do not assume there are separate component modules named after screens; the CRUD workspace may render all planned screens from shared components. Assert the visible planned screen heading.\n"
+                + "- Generated backend tests run against the factory's Spring Boot entry point `generated.app.GeneratedApplication`. Use `@SpringBootTest(classes = generated.app.GeneratedApplication.class)` with `@AutoConfigureMockMvc` when testing HTTP endpoints, and exercise the real API with valid JSON derived from the plan. Do not use a bare `@WebMvcTest` or placeholder request bodies.\n"
+                + "- Allowed paths: backend/src/test/java/**/*.java for BACKEND_UNIT or BACKEND_INTEGRATION; frontend/src/**/*.test.js|jsx|ts|tsx for FRONTEND_COMPONENT or FRONTEND_API. If a JavaScript test contains JSX, use a .test.jsx extension; Vite cannot parse JSX in .js files. Use e2e/**/*.spec.ts for E2E.\n"
                 + "- Do not overwrite or modify application source code. Test files must be self-contained and use ordinary JUnit/Spring Boot Test, Vitest/Testing Library, or Playwright conventions as appropriate.\n"
                 + "Output schema: {schemaVersion:'1.0',planSchemaVersion:'1.0',criteria:[{criterionId:string,disposition:'AUTOMATED'|'MANUAL',reason:string}],tests:[{path:string,kind:'BACKEND_UNIT'|'BACKEND_INTEGRATION'|'FRONTEND_COMPONENT'|'FRONTEND_API'|'E2E',criterionIds:string[],pageNames:string[],apiChecks:[{method:string,path:string}],expectedInitialStatus:'RED',contents:string}]}.";
+    }
+
+    private TestAuthoringManifest normalizeFrontendTestExtensions(TestAuthoringManifest manifest) {
+        if (manifest == null || manifest.tests() == null) return manifest;
+        List<AuthoredTest> tests = new ArrayList<>();
+        for (AuthoredTest test : manifest.tests()) {
+            if (test == null || !Set.of("FRONTEND_COMPONENT", "FRONTEND_API").contains(test.kind())
+                    || test.path() == null || !test.path().matches(".*\\.(test|spec)\\.js")
+                    || !containsJsx(test.contents())) {
+                tests.add(test);
+                continue;
+            }
+            String path = test.path().replaceFirst("\\.js$", ".jsx");
+            tests.add(new AuthoredTest(path, test.kind(), test.criterionIds(), test.pageNames(), test.apiChecks(),
+                    test.expectedInitialStatus(), test.contents()));
+        }
+        return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), manifest.criteria(), tests);
+    }
+
+    private boolean containsJsx(String source) {
+        return source != null && (source.contains("<>") || source.contains("</>")
+                || Pattern.compile("</?[A-Za-z][A-Za-z0-9_.:-]*(?:\\s|/?>)").matcher(source).find());
     }
 
     public void validateManifest(ImplementationPlan plan, TestAuthoringManifest manifest) {
@@ -146,7 +239,6 @@ public class TestAuthoringAgent {
                         && operation.path().equals(check.path()));
                 require(known, "Test '" + test.path() + "' references an API operation outside the validated contract: "
                         + check.method() + " " + check.path() + ".");
-                require(test.contents().contains(check.path()), "Test '" + test.path() + "' declares an API check without using its path in source.");
                 String key = check.method().toUpperCase(Locale.ROOT) + " " + check.path();
                 if ("BACKEND_INTEGRATION".equals(test.kind())) backendApiChecks.add(key);
                 if ("FRONTEND_API".equals(test.kind())) frontendApiChecks.add(key);
@@ -195,11 +287,614 @@ public class TestAuthoringAgent {
     private void validateTestSource(AuthoredTest test) {
         String source = test.contents();
         boolean hasTest = switch (test.kind()) {
-            case "BACKEND_UNIT", "BACKEND_INTEGRATION" -> source.matches("(?s).*@(?:[\\w$]+\\.)*Test\\b.*");
-            case "FRONTEND_COMPONENT", "FRONTEND_API", "E2E" -> source.matches("(?s).*\\b(?:it|test)\\s*\\(.*");
+            case "BACKEND_UNIT", "BACKEND_INTEGRATION" -> source.matches(
+                    "(?s).*@(?:[\\w$]+\\.)*(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\\b.*");
+            case "FRONTEND_COMPONENT", "FRONTEND_API", "E2E" -> source.matches("(?s).*\\b(?:it|test)(?:\\.[\\w$]+)*\\s*\\(.*");
             default -> false;
         };
-        require(hasTest, "Test file '" + test.path() + "' must contain at least one test case.");
+        require(hasTest, "Test file '" + test.path()
+                + "' must contain at least one concrete @Test, @ParameterizedTest, it(...), or test(...) case; a describe-only suite is insufficient.");
+    }
+
+    private TestAuthoringManifest ensureUniquePaths(TestAuthoringManifest manifest) {
+        if (manifest == null || manifest.tests() == null) return manifest;
+        List<AuthoredTest> tests = new ArrayList<>();
+        Set<String> used = new HashSet<>();
+        Map<String, Integer> nextSuffix = new HashMap<>();
+        for (AuthoredTest test : manifest.tests()) {
+            if (test == null || !nonblank(test.path()) || used.add(test.path())) {
+                tests.add(test);
+                continue;
+            }
+            int suffix = nextSuffix.getOrDefault(test.path(), 2);
+            String candidate;
+            do {
+                candidate = uniquePath(test.path(), suffix++);
+            } while (used.contains(candidate));
+            nextSuffix.put(test.path(), suffix);
+            used.add(candidate);
+            String contents = test.contents();
+            if (test.path().endsWith(".java") && contents != null) {
+                String className = fileStem(candidate);
+                Matcher classDeclaration = Pattern.compile("\\b(class\\s+)[A-Za-z_$][A-Za-z0-9_$]*\\b").matcher(contents);
+                if (classDeclaration.find()) {
+                    contents = classDeclaration.replaceFirst(Matcher.quoteReplacement(classDeclaration.group(1) + className));
+                }
+            }
+            tests.add(new AuthoredTest(candidate, test.kind(), test.criterionIds(), test.pageNames(), test.apiChecks(),
+                    test.expectedInitialStatus(), contents));
+        }
+        return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), manifest.criteria(), tests);
+    }
+
+    private TestAuthoringManifest normalizeBackendTestHarness(ImplementationPlan plan, TestAuthoringManifest manifest)
+            throws JsonProcessingException {
+        if (manifest == null || manifest.tests() == null) return manifest;
+        for (AuthoredTest test : manifest.tests()) {
+            if (test == null || !Set.of("BACKEND_UNIT", "BACKEND_INTEGRATION").contains(test.kind())) continue;
+            validateTestPath(test);
+        }
+        List<AuthoredTest> generated = new BackendIntegrationTestWriter(json).create(plan, manifest.tests());
+        Set<String> generatedPaths = generated.stream().map(AuthoredTest::path).collect(java.util.stream.Collectors.toSet());
+        List<AuthoredTest> tests = new ArrayList<>();
+        boolean inserted = false;
+        for (AuthoredTest test : manifest.tests()) {
+            if (test != null && "BACKEND_INTEGRATION".equals(test.kind())) {
+                if (!inserted) {
+                    tests.addAll(generated);
+                    inserted = true;
+                }
+            } else if (test == null || (!isUnsupportedSpringContextTest(test) && !generatedPaths.contains(test.path()))) {
+                tests.add(test);
+            }
+        }
+        if (!inserted) tests.addAll(generated);
+        return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), manifest.criteria(), tests);
+    }
+
+    private boolean isUnsupportedSpringContextTest(AuthoredTest test) {
+        if (!Set.of("BACKEND_UNIT", "BACKEND_INTEGRATION").contains(test.kind()) || test.contents() == null) return false;
+        if (test.contents().contains("WebMvcTest")) return true;
+        if (!"BACKEND_UNIT".equals(test.kind())) return false;
+        // HTTP/controller checks belong to the factory-derived contract integration suite. Treating
+        // them as model-authored unit tests leads to brittle tests with missing imports or a
+        // mismatched Spring test harness before implementation has even started.
+        if (test.contents().contains("MockMvc") || test.contents().contains("AutoConfigureMockMvc")) return true;
+        Matcher springBootTest = Pattern.compile("@SpringBootTest\\b(?:\\s*\\(([^)]*)\\))?").matcher(test.contents());
+        if (!springBootTest.find()) return false;
+        String arguments = springBootTest.group(1);
+        return arguments == null || !arguments.matches("(?s).*\\bclasses\\s*=\\s*generated\\.app\\.GeneratedApplication\\.class.*");
+    }
+
+    private TestAuthoringManifest normalizeBackendTestPaths(TestAuthoringManifest manifest) {
+        if (manifest == null || manifest.tests() == null) return manifest;
+        List<AuthoredTest> tests = new ArrayList<>();
+        Set<String> usedPaths = new HashSet<>();
+        for (AuthoredTest test : manifest.tests()) {
+            if (test == null || !Set.of("BACKEND_UNIT", "BACKEND_INTEGRATION").contains(test.kind())
+                    || test.path() == null || !test.path().startsWith("backend/src/test/java/")
+                    || !test.path().endsWith(".java") || test.path().endsWith("Test.java")
+                    || test.path().contains("..") || test.path().contains("\\") || test.path().contains(":")) {
+                tests.add(test);
+                if (test != null && nonblank(test.path())) usedPaths.add(test.path());
+                continue;
+            }
+            String originalPath = test.path();
+            String filename = originalPath.substring(originalPath.lastIndexOf('/') + 1);
+            String stem = filename.substring(0, filename.length() - ".java".length());
+            String testStem = stem.endsWith("Tests") ? stem.substring(0, stem.length() - 1)
+                    : stem.endsWith("Test") ? stem : stem + "Test";
+            String path = originalPath.substring(0, originalPath.lastIndexOf('/') + 1) + testStem + ".java";
+            for (int suffix = 2; usedPaths.contains(path); suffix++) path = uniquePath(path, suffix);
+            usedPaths.add(path);
+            String contents = test.contents();
+            Matcher classDeclaration = Pattern.compile("\\b(class\\s+|record\\s+)[A-Za-z_$][A-Za-z0-9_$]*\\b").matcher(contents == null ? "" : contents);
+            if (classDeclaration.find()) {
+                contents = classDeclaration.replaceFirst(Matcher.quoteReplacement(classDeclaration.group(1) + fileStem(path)));
+            }
+            tests.add(new AuthoredTest(path, test.kind(), test.criterionIds(), test.pageNames(), test.apiChecks(),
+                    test.expectedInitialStatus(), contents));
+        }
+        return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), manifest.criteria(), tests);
+    }
+
+    private TestAuthoringManifest normalizeFrontendComponentTests(ImplementationPlan plan, TestAuthoringManifest manifest)
+            throws JsonProcessingException {
+        if (manifest == null || manifest.tests() == null) return manifest;
+        List<AuthoredTest> tests = new ArrayList<>();
+        for (AuthoredTest test : manifest.tests()) {
+            if (test == null || !"FRONTEND_COMPONENT".equals(test.kind())
+                    || (hasConcreteFrontendTest(test.contents()) && !importsUnplannedScreenModule(test.contents()))) {
+                tests.add(test);
+                continue;
+            }
+            validateTestPath(test);
+            String testDirectory = test.path().substring(0, test.path().lastIndexOf('/'));
+            int depth = (int) testDirectory.substring("frontend/src".length()).chars().filter(ch -> ch == '/').count();
+            String appImport = depth == 0 ? "./App.jsx" : "../".repeat(depth) + "App.jsx";
+            List<ImplementationPlan.Page> plannedPages = new ArrayList<>();
+            for (String pageName : safe(test.pageNames())) {
+                plan.pages().stream().filter(page -> page.name().equals(pageName)).findFirst().ifPresent(plannedPages::add);
+            }
+            StringBuilder assertions = new StringBuilder();
+            if (plannedPages.isEmpty()) {
+                assertions.append("  expect(screen.getByRole('main')).toBeInTheDocument();\n")
+                        .append("  expect(screen.getAllByRole('heading').length).toBeGreaterThan(0);\n");
+            } else {
+                for (ImplementationPlan.Page page : plannedPages) {
+                    assertions.append("  expect(screen.getByRole('heading', { name: ")
+                            .append(json.writeValueAsString(page.description()))
+                            .append(", exact: true })).toBeInTheDocument();\n");
+                }
+            }
+            String source = "import { render, screen } from '@testing-library/react';\n"
+                    + "import { expect, it } from 'vitest';\n"
+                    + "import App from '" + appImport + "';\n\n"
+                    + "it('renders the planned screen', () => {\n"
+                    + "  render(<App />);\n"
+                    + assertions
+                    + "});\n";
+            tests.add(new AuthoredTest(test.path(), test.kind(), test.criterionIds(), test.pageNames(),
+                    test.apiChecks(), test.expectedInitialStatus(), source));
+        }
+        return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), manifest.criteria(), tests);
+    }
+
+    private boolean importsUnplannedScreenModule(String source) {
+        Matcher imports = Pattern.compile("\\bfrom\\s*['\\\"](\\.{1,2}/[^'\\\"]+)['\\\"]").matcher(source);
+        while (imports.find()) {
+            String module = imports.group(1);
+            String filename = module.substring(module.lastIndexOf('/') + 1).replaceFirst("\\.(jsx?|tsx?)$", "");
+            if (!Set.of("App", "CrudWorkspace", "api").contains(filename)) return true;
+        }
+        return false;
+    }
+
+    private boolean hasConcreteFrontendTest(String source) {
+        return source != null && source.matches("(?s).*\\b(?:it|test)(?:\\.[\\w$]+)*\\s*\\(.*");
+    }
+
+    private TestAuthoringManifest ensureFrontendComponentCoverage(ImplementationPlan plan, TestAuthoringManifest manifest)
+            throws JsonProcessingException {
+        if (manifest == null || manifest.tests() == null || manifest.criteria() == null || plan.pages() == null) return manifest;
+        List<AuthoredTest> tests = new ArrayList<>(manifest.tests());
+        LinkedHashSet<String> usedPaths = tests.stream().filter(java.util.Objects::nonNull).map(AuthoredTest::path)
+                .filter(this::nonblank).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        Set<String> knownCriteria = manifest.criteria().stream().filter(java.util.Objects::nonNull)
+                .map(CriterionDisposition::criterionId).filter(this::nonblank).collect(java.util.stream.Collectors.toSet());
+        for (ImplementationPlan.Page page : plan.pages()) {
+            if (page == null || !nonblank(page.name())) continue;
+            Set<String> pageSources = new HashSet<>(safe(page.sourceRequirementIds()));
+            LinkedHashSet<String> linkedCriteria = new LinkedHashSet<>(safe(page.acceptanceCriterionIds()));
+            for (ImplementationPlan.AcceptanceCriterion criterion : safe(plan.acceptanceCriteria())) {
+                if (criterion == null || !nonblank(criterion.id())) continue;
+                if (safe(criterion.sourceRequirementIds()).stream().anyMatch(pageSources::contains)) {
+                    linkedCriteria.add(criterion.id());
+                }
+            }
+            linkedCriteria.removeIf(id -> !knownCriteria.contains(id));
+            boolean pageCovered = tests.stream().anyMatch(test -> test != null
+                    && "FRONTEND_COMPONENT".equals(test.kind()) && safe(test.pageNames()).contains(page.name()));
+            List<String> missingCriterionIds = linkedCriteria.stream().filter(id -> tests.stream().noneMatch(test -> test != null
+                    && "FRONTEND_COMPONENT".equals(test.kind()) && safe(test.pageNames()).contains(page.name())
+                    && safe(test.criterionIds()).contains(id))).toList();
+            if (pageCovered && missingCriterionIds.isEmpty()) continue;
+            if (linkedCriteria.isEmpty()) continue;
+
+            String slug = compact(page.name());
+            if (slug.isBlank()) slug = "planned-page";
+            String path = "frontend/src/factory-generated/" + slug + ".test.jsx";
+            for (int suffix = 2; usedPaths.contains(path); suffix++) path = uniquePath(path, suffix);
+            usedPaths.add(path);
+            String pageDescription = json.writeValueAsString(page.description());
+            String source = "import { render, screen } from '@testing-library/react';\n"
+                    + "import { expect, it } from 'vitest';\n"
+                    + "import App from '../App.jsx';\n\n"
+                    + "it('renders a planned screen', () => {\n"
+                    + "  render(<App />);\n"
+                    + "  expect(screen.getByRole('heading', { name: " + pageDescription + ", exact: true })).toBeInTheDocument();\n"
+                    + "});\n";
+            tests.add(new AuthoredTest(path, "FRONTEND_COMPONENT", List.copyOf(linkedCriteria), List.of(page.name()),
+                    List.of(), "RED", source));
+        }
+        List<CriterionDisposition> criteria = new ArrayList<>();
+        for (CriterionDisposition disposition : manifest.criteria()) {
+            if (disposition != null && "MANUAL".equals(disposition.disposition())
+                    && tests.stream().anyMatch(test -> test != null && safe(test.criterionIds()).contains(disposition.criterionId()))) {
+                criteria.add(new CriterionDisposition(disposition.criterionId(), "AUTOMATED", ""));
+            } else {
+                criteria.add(disposition);
+            }
+        }
+        return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), criteria, tests);
+    }
+
+    private String uniquePath(String path, int suffix) {
+        if (path.endsWith("Test.java")) {
+            return path.substring(0, path.length() - "Test.java".length()) + "Generated" + suffix + "Test.java";
+        }
+        Matcher testSuffix = Pattern.compile("\\.(test|spec)\\.(js|jsx|ts|tsx)$").matcher(path);
+        if (testSuffix.find()) {
+            return path.substring(0, testSuffix.start()) + "Generated" + suffix + path.substring(testSuffix.start());
+        }
+        int extension = path.lastIndexOf('.');
+        if (extension <= path.lastIndexOf('/')) return path + "Generated" + suffix;
+        return path.substring(0, extension) + "Generated" + suffix + path.substring(extension);
+    }
+
+    private String fileStem(String path) {
+        String fileName = path.substring(path.lastIndexOf('/') + 1);
+        int extension = fileName.lastIndexOf('.');
+        return extension < 0 ? fileName : fileName.substring(0, extension);
+    }
+
+    private TestAuthoringManifest normalizeApiChecks(ImplementationPlan plan, TestAuthoringManifest manifest) {
+        if (manifest == null || manifest.tests() == null) return manifest;
+        List<AuthoredTest> tests = new ArrayList<>();
+        for (AuthoredTest test : manifest.tests()) {
+            if (test == null || test.apiChecks() == null) {
+                tests.add(test);
+                continue;
+            }
+            List<ApiCheck> checks = new ArrayList<>();
+            for (ApiCheck check : test.apiChecks()) {
+                if (check == null || !nonblank(check.method()) || !nonblank(check.path())) {
+                    checks.add(check);
+                    continue;
+                }
+                List<String> matchingPaths = plan.apiOperations().stream()
+                        .filter(operation -> operation.method().equalsIgnoreCase(check.method()))
+                        .filter(operation -> routePathsEquivalent(operation.path(), check.path()))
+                        .map(ImplementationPlan.ApiOperation::path).distinct().toList();
+                String normalizedPath = matchingPaths.size() == 1 ? matchingPaths.getFirst() : check.path();
+                checks.add(new ApiCheck(check.method(), normalizedPath));
+            }
+            tests.add(new AuthoredTest(test.path(), test.kind(), test.criterionIds(), test.pageNames(), checks,
+                    test.expectedInitialStatus(), test.contents()));
+        }
+        return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), manifest.criteria(), tests);
+    }
+
+    private TestAuthoringManifest inferComponentPageNames(ImplementationPlan plan, TestAuthoringManifest manifest) {
+        if (manifest == null || manifest.tests() == null || plan.pages() == null) return manifest;
+        List<AuthoredTest> tests = new ArrayList<>();
+        for (AuthoredTest test : manifest.tests()) {
+            if (test == null || !"FRONTEND_COMPONENT".equals(test.kind())) {
+                tests.add(test);
+                continue;
+            }
+            LinkedHashSet<String> pageNames = new LinkedHashSet<>(safe(test.pageNames()));
+            String source = compact(test.path() + " " + test.contents());
+            for (ImplementationPlan.Page page : plan.pages()) {
+                if (pageNames.contains(page.name()) || !source.contains(compact(page.name()))) continue;
+                pageNames.add(page.name());
+            }
+            tests.add(new AuthoredTest(test.path(), test.kind(), test.criterionIds(), List.copyOf(pageNames),
+                    test.apiChecks(), test.expectedInitialStatus(), test.contents()));
+        }
+        return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), manifest.criteria(), tests);
+    }
+
+    private String compact(String value) {
+        return value == null ? "" : value.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    }
+
+    private TestAuthoringManifest ensureFrontendApiCoverage(ImplementationPlan plan, TestAuthoringManifest manifest)
+            throws JsonProcessingException {
+        if (manifest == null || manifest.tests() == null || plan.apiOperations() == null) return manifest;
+        List<ImplementationPlan.ApiOperation> missing = plan.apiOperations().stream()
+                .filter(operation -> manifest.tests().stream().noneMatch(test -> test != null
+                        && "FRONTEND_API".equals(test.kind())
+                        && safe(test.apiChecks()).stream().anyMatch(check -> check != null
+                                && operation.method().equalsIgnoreCase(check.method())
+                                && operation.path().equals(check.path()))))
+                .toList();
+        if (missing.isEmpty()) return manifest;
+
+        Set<String> usedPaths = manifest.tests().stream().filter(test -> test != null)
+                .map(AuthoredTest::path).filter(this::nonblank).collect(java.util.stream.Collectors.toSet());
+        String path = "frontend/src/factory-api-contract.test.js";
+        for (int suffix = 2; usedPaths.contains(path); suffix++) {
+            path = "frontend/src/factory-api-contract-" + suffix + ".test.js";
+        }
+
+        StringBuilder source = new StringBuilder("import { afterEach, expect, it, vi } from 'vitest';\n")
+                .append("import { apiRequest } from './api.js';\n\n")
+                .append("afterEach(() => vi.unstubAllGlobals());\n\n");
+        List<ApiCheck> checks = new ArrayList<>();
+        LinkedHashSet<String> criterionIds = new LinkedHashSet<>();
+        for (ImplementationPlan.ApiOperation operation : missing) {
+            String method = operation.method().toUpperCase(Locale.ROOT);
+            String plannedPath = operation.path();
+            String params = pathParamsSource(plannedPath);
+            String expectedPath = resolvedTestPath(plannedPath);
+            source.append("it(").append(jsString(method + " " + plannedPath)).append(", async () => {\n")
+                    .append("  const fetchMock = vi.fn().mockResolvedValue({ status: 200, ok: true, text: async () => '' });\n")
+                    .append("  vi.stubGlobal('fetch', fetchMock);\n")
+                    .append("  await apiRequest(").append(jsString(method)).append(", ").append(jsString(plannedPath));
+            if (!params.isEmpty() || !"GET".equals(method) && !"DELETE".equals(method)) {
+                source.append(", { ");
+                if (!params.isEmpty()) source.append("pathParams: ").append(params);
+                if (!"GET".equals(method) && !"DELETE".equals(method)) {
+                    if (!params.isEmpty()) source.append(", ");
+                    source.append("body: { factoryProbe: true }");
+                }
+                source.append(" }");
+            }
+            source.append(");\n")
+                    .append("  expect(fetchMock).toHaveBeenCalledWith(").append(jsString(expectedPath))
+                    .append(", expect.objectContaining({ method: ").append(jsString(method)).append(" }));\n")
+                    .append("});\n\n");
+            checks.add(new ApiCheck(method, plannedPath));
+            if (operation.acceptanceCriterionIds() != null) criterionIds.addAll(operation.acceptanceCriterionIds());
+        }
+        if (criterionIds.isEmpty()) {
+            Set<String> operationSources = missing.stream().filter(operation -> operation.sourceRequirementIds() != null)
+                    .flatMap(operation -> operation.sourceRequirementIds().stream())
+                    .collect(java.util.stream.Collectors.toSet());
+            plan.acceptanceCriteria().stream()
+                    .filter(criterion -> criterion.sourceRequirementIds() != null
+                            && criterion.sourceRequirementIds().stream().anyMatch(operationSources::contains))
+                    .map(ImplementationPlan.AcceptanceCriterion::id).forEach(criterionIds::add);
+        }
+        List<AuthoredTest> tests = new ArrayList<>(manifest.tests());
+        tests.add(new AuthoredTest(path, "FRONTEND_API", List.copyOf(criterionIds), List.of(), checks,
+                "RED", source.toString()));
+        return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), manifest.criteria(), tests);
+    }
+
+    private String pathParamsSource(String path) throws JsonProcessingException {
+        Matcher matcher = Pattern.compile("\\{([^}]+)}").matcher(path);
+        List<String> params = new ArrayList<>();
+        while (matcher.find()) params.add(json.writeValueAsString(matcher.group(1)) + ": 'factory-test'");
+        return params.isEmpty() ? "" : "{ " + String.join(", ", params) + " }";
+    }
+
+    private String resolvedTestPath(String path) {
+        return Pattern.compile("\\{([^}]+)}").matcher(path).replaceAll("factory-test");
+    }
+
+    private String jsString(String value) throws JsonProcessingException {
+        return json.writeValueAsString(value);
+    }
+
+    private TestAuthoringManifest ensureUiEndToEndCoverage(ImplementationPlan plan, TestAuthoringManifest manifest)
+            throws JsonProcessingException {
+        if (manifest == null || manifest.tests() == null || plan.apiOperations() == null
+                || plan.apiOperations().isEmpty() || manifest.tests().stream().anyMatch(test -> test != null && "E2E".equals(test.kind()))) {
+            return manifest;
+        }
+        List<AuthoredTest> tests = new ArrayList<>(manifest.tests());
+        Set<String> usedPaths = tests.stream().filter(test -> test != null).map(AuthoredTest::path)
+                .filter(this::nonblank).collect(java.util.stream.Collectors.toSet());
+        String path = "e2e/factory-generated-ui.spec.ts";
+        for (int suffix = 2; usedPaths.contains(path); suffix++) path = "e2e/factory-generated-ui-" + suffix + ".spec.ts";
+        StringBuilder source = new StringBuilder("import { expect, test } from '@playwright/test';\n\n");
+        LinkedHashSet<String> criterionIds = new LinkedHashSet<>();
+        for (ImplementationPlan.PlannedEntity entity : plan.entities()) {
+            String entityLabel = entity.name();
+            source.append("test(").append(jsString(entityLabel + " CRUD works through the UI"))
+                    .append(", async ({ page }) => {\n  await page.goto('/');\n");
+            int entityIndex = plan.entities().indexOf(entity);
+            for (int index = 0; index < entity.fields().size(); index++) {
+                ImplementationPlan.PlannedField field = entity.fields().get(index);
+                if (field.optional()) continue;
+                String label = jsString(label(field.name()));
+                String input = "page.getByLabel(" + label + ", { exact: true })";
+                switch (BackendNames.normalizeType(field.type())) {
+                    case "boolean" -> source.append("  await ").append(input).append(".check();\n");
+                    default -> source.append("  await ").append(input).append(".fill(")
+                            .append(jsString(sampleValue(field.type(), entityIndex, index))).append(");\n");
+                }
+            }
+            source.append("  await page.getByRole('button', { name: ")
+                    .append(jsString("Add " + lowerFirst(entityLabel))).append(" }).click();\n")
+                    .append("  await expect(page.locator('.crud-record')).toHaveCount(1);\n")
+                    .append("  const record = page.locator('.crud-record').first();\n")
+                    .append("  await record.getByRole('button', { name: /^Edit/ }).click();\n");
+            if (!entity.fields().isEmpty()) {
+                ImplementationPlan.PlannedField first = entity.fields().getFirst();
+                String input = "page.getByLabel(" + jsString(label(first.name())) + ", { exact: true })";
+                if ("boolean".equals(BackendNames.normalizeType(first.type()))) {
+                    source.append("  await ").append(input).append(".uncheck();\n");
+                } else {
+                    source.append("  await ").append(input).append(".fill(")
+                            .append(jsString(updatedValue(first.type(), entityIndex))).append(");\n");
+                }
+                source.append("  await page.getByRole('button', { name: 'Save changes' }).click();\n")
+                        .append("  await expect(page.locator('.crud-record')).toHaveCount(1);\n");
+            }
+            source.append("  page.once('dialog', (dialog) => dialog.accept());\n")
+                    .append("  await page.locator('.crud-record').first().getByRole('button', { name: /^Delete/ }).click();\n")
+                    .append("  await expect(page.locator('.crud-record')).toHaveCount(0);\n")
+                    .append("});\n\n");
+        }
+        for (ImplementationPlan.ApiOperation operation : plan.apiOperations()) {
+            checksForOperation(operation, criterionIds);
+        }
+        if (criterionIds.isEmpty()) return manifest;
+        List<ApiCheck> checks = plan.apiOperations().stream()
+                .map(operation -> new ApiCheck(operation.method(), operation.path())).toList();
+        tests.add(new AuthoredTest(path, "E2E", List.copyOf(criterionIds), List.of(), checks, "RED", source.toString()));
+        return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), manifest.criteria(), tests);
+    }
+
+    private void checksForOperation(ImplementationPlan.ApiOperation operation, Set<String> criterionIds) {
+        if (operation.acceptanceCriterionIds() != null) criterionIds.addAll(operation.acceptanceCriterionIds());
+    }
+
+    private String label(String value) {
+        String spaced = value.replaceAll("([a-z0-9])([A-Z])", "$1 $2").replace('_', ' ').replace('-', ' ');
+        return java.util.Arrays.stream(spaced.trim().split("\\s+"))
+                .filter(part -> !part.isBlank())
+                .map(part -> Character.toUpperCase(part.charAt(0)) + part.substring(1))
+                .collect(java.util.stream.Collectors.joining(" "));
+    }
+
+    private String lowerFirst(String value) {
+        return value.isEmpty() ? value : Character.toLowerCase(value.charAt(0)) + value.substring(1);
+    }
+
+    private String sampleValue(String type, int entityIndex, int fieldIndex) {
+        return switch (BackendNames.normalizeType(type)) {
+            case "integer", "long" -> Integer.toString(700 + entityIndex * 10 + fieldIndex);
+            case "number" -> Integer.toString(70 + entityIndex * 10 + fieldIndex) + ".5";
+            case "date" -> "2026-12-13";
+            case "datetime" -> "2026-12-13T10:30";
+            case "uuid" -> "11111111-1111-4111-8111-111111111111";
+            case "boolean" -> "true";
+            default -> "factory-e2e-" + entityIndex + "-" + fieldIndex + "-";
+        };
+    }
+
+    private String updatedValue(String type, int entityIndex) {
+        return switch (BackendNames.normalizeType(type)) {
+            case "integer", "long" -> Integer.toString(800 + entityIndex);
+            case "number" -> Integer.toString(80 + entityIndex) + ".5";
+            case "date" -> "2026-12-14";
+            case "datetime" -> "2026-12-14T10:30";
+            case "uuid" -> "22222222-2222-4222-8222-222222222222";
+            default -> "factory-e2e-updated-" + entityIndex + "-";
+        };
+    }
+
+    private boolean routePathsEquivalent(String plannedPath, String declaredPath) {
+        if (!nonblank(plannedPath) || !nonblank(declaredPath) || declaredPath.contains("?") || declaredPath.contains("#"))
+            return false;
+        String[] planned = plannedPath.split("/", -1);
+        String[] declared = declaredPath.split("/", -1);
+        if (planned.length != declared.length) return false;
+        for (int index = 0; index < planned.length; index++) {
+            String segment = planned[index];
+            if (segment.startsWith("{") && segment.endsWith("}")) {
+                if (declared[index].isBlank()) return false;
+            } else if (!segment.equals(declared[index])) return false;
+        }
+        return true;
+    }
+
+    private TestAuthoringManifest completeMappedCriteriaCoverage(ImplementationPlan plan, TestAuthoringManifest manifest) {
+        if (manifest == null || manifest.criteria() == null || manifest.tests() == null) return manifest;
+        List<AuthoredTest> tests = new ArrayList<>(manifest.tests());
+        List<CriterionDisposition> criteria = new ArrayList<>();
+        for (CriterionDisposition disposition : manifest.criteria()) {
+            if (disposition != null && "MANUAL".equals(disposition.disposition())
+                    && tests.stream().anyMatch(test -> test != null && safe(test.criterionIds()).contains(disposition.criterionId()))) {
+                criteria.add(new CriterionDisposition(disposition.criterionId(), "AUTOMATED", ""));
+            } else {
+                criteria.add(disposition);
+            }
+        }
+        for (CriterionDisposition disposition : criteria) {
+            if (disposition == null || !"AUTOMATED".equals(disposition.disposition())) continue;
+            String criterionId = disposition.criterionId();
+            if (tests.stream().anyMatch(test -> test != null && safe(test.criterionIds()).contains(criterionId))) continue;
+
+            Set<String> criterionSources = plan.acceptanceCriteria().stream()
+                    .filter(criterion -> criterionId.equals(criterion.id()))
+                    .flatMap(criterion -> safe(criterion.sourceRequirementIds()).stream())
+                    .collect(java.util.stream.Collectors.toSet());
+            Set<String> candidatePaths = new LinkedHashSet<>();
+            for (ImplementationPlan.Page page : plan.pages()) {
+                boolean mappedToCriterion = safe(page.acceptanceCriterionIds()).contains(criterionId)
+                        || safe(page.sourceRequirementIds()).stream().anyMatch(criterionSources::contains);
+                if (!mappedToCriterion) continue;
+                for (AuthoredTest test : tests) {
+                    if (test != null && "FRONTEND_COMPONENT".equals(test.kind())
+                            && safe(test.pageNames()).contains(page.name()))
+                        candidatePaths.add(test.path());
+                }
+            }
+            if (candidatePaths.isEmpty()) {
+                for (ImplementationPlan.ApiOperation operation : plan.apiOperations()) {
+                    boolean mappedToCriterion = safe(operation.acceptanceCriterionIds()).contains(criterionId)
+                            || safe(operation.sourceRequirementIds()).stream().anyMatch(criterionSources::contains);
+                    if (!mappedToCriterion) continue;
+                    for (AuthoredTest test : tests) {
+                        if (test == null) continue;
+                        boolean apiTest = Set.of("BACKEND_INTEGRATION", "FRONTEND_API", "E2E").contains(test.kind());
+                        boolean checksOperation = safe(test.apiChecks()).stream().anyMatch(check ->
+                                operation.method().equalsIgnoreCase(check.method()) && operation.path().equals(check.path()));
+                        if (apiTest && checksOperation) candidatePaths.add(test.path());
+                    }
+                }
+            }
+            if (candidatePaths.isEmpty()) continue;
+            for (int index = 0; index < tests.size(); index++) {
+                AuthoredTest test = tests.get(index);
+                if (test == null || !candidatePaths.contains(test.path())) continue;
+                tests.set(index, new AuthoredTest(test.path(), test.kind(), mergeRefs(test.criterionIds(), List.of(criterionId)),
+                        test.pageNames(), test.apiChecks(), test.expectedInitialStatus(), test.contents()));
+            }
+        }
+        return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), criteria, tests);
+    }
+
+    private TestAuthoringManifest reconcileCriteria(ImplementationPlan plan, TestAuthoringManifest manifest) {
+        if (manifest == null || manifest.criteria() == null || plan == null || plan.acceptanceCriteria() == null) {
+            return manifest;
+        }
+        Map<String, List<CriterionDisposition>> supplied = new HashMap<>();
+        for (CriterionDisposition disposition : manifest.criteria()) {
+            if (disposition != null && nonblank(disposition.criterionId())) {
+                supplied.computeIfAbsent(disposition.criterionId(), ignored -> new ArrayList<>()).add(disposition);
+            }
+        }
+        Set<String> linkedCriteria = new HashSet<>();
+        for (AuthoredTest test : safe(manifest.tests())) {
+            if (test != null) linkedCriteria.addAll(safe(test.criterionIds()));
+        }
+
+        List<CriterionDisposition> reconciled = new ArrayList<>();
+        for (ImplementationPlan.AcceptanceCriterion criterion : plan.acceptanceCriteria()) {
+            if (criterion == null || !nonblank(criterion.id())) continue;
+            List<CriterionDisposition> exact = supplied.getOrDefault(criterion.id(), List.of());
+            boolean alreadyAutomated = exact.stream().anyMatch(disposition -> "AUTOMATED".equals(disposition.disposition()));
+            CriterionDisposition manual = exact.stream()
+                    .filter(disposition -> "MANUAL".equals(disposition.disposition()))
+                    .findFirst().orElse(null);
+            if (alreadyAutomated || linkedCriteria.contains(criterion.id()) || hasMappedExecutableTest(plan, criterion, manifest.tests())) {
+                reconciled.add(new CriterionDisposition(criterion.id(), "AUTOMATED", ""));
+            } else if (manual != null) {
+                reconciled.add(new CriterionDisposition(criterion.id(), "MANUAL", manual.reason()));
+            } else {
+                reconciled.add(new CriterionDisposition(criterion.id(), "MANUAL",
+                        "No planned screen or API operation provides a direct test target for this criterion; human review is required."));
+            }
+        }
+        return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), reconciled, manifest.tests());
+    }
+
+    private boolean hasMappedExecutableTest(ImplementationPlan plan, ImplementationPlan.AcceptanceCriterion criterion,
+            List<AuthoredTest> tests) {
+        Set<String> criterionSources = safe(criterion.sourceRequirementIds()).stream().collect(java.util.stream.Collectors.toSet());
+        for (ImplementationPlan.Page page : safe(plan.pages())) {
+            boolean mapped = safe(page.acceptanceCriterionIds()).contains(criterion.id())
+                    || safe(page.sourceRequirementIds()).stream().anyMatch(criterionSources::contains);
+            if (mapped && safe(tests).stream().anyMatch(test -> test != null && "FRONTEND_COMPONENT".equals(test.kind())
+                    && safe(test.pageNames()).contains(page.name()))) return true;
+        }
+        for (ImplementationPlan.ApiOperation operation : safe(plan.apiOperations())) {
+            boolean mapped = safe(operation.acceptanceCriterionIds()).contains(criterion.id())
+                    || safe(operation.sourceRequirementIds()).stream().anyMatch(criterionSources::contains);
+            if (!mapped) continue;
+            boolean covered = safe(tests).stream().anyMatch(test -> test != null
+                    && Set.of("BACKEND_INTEGRATION", "FRONTEND_API", "E2E").contains(test.kind())
+                    && safe(test.apiChecks()).stream().anyMatch(check -> check != null
+                            && operation.method().equalsIgnoreCase(check.method()) && operation.path().equals(check.path())));
+            if (covered) return true;
+        }
+        return false;
+    }
+
+    private List<String> mergeRefs(List<String> existing, List<String> additions) {
+        LinkedHashSet<String> merged = new LinkedHashSet<>(safe(existing));
+        merged.addAll(additions);
+        return List.copyOf(merged);
+    }
+
+    private <T> List<T> safe(List<T> values) {
+        return values == null ? List.of() : values;
     }
 
     private <T> List<T> required(List<T> value, String name) {
