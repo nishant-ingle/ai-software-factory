@@ -22,6 +22,7 @@ public class FrontendCrudScaffoldWriter {
     private static final String CONFIG = "frontend/src/crudConfig.js";
     private static final String WORKSPACE = "frontend/src/CrudWorkspace.jsx";
     private static final String STYLES = "frontend/src/CrudWorkspace.css";
+    private static final String FIGURE_WANDERER = "frontend/src/FigureWanderer.jsx";
     private static final Pattern PATH_VARIABLE = Pattern.compile("\\{([^}/]+)}");
     private final ObjectMapper json;
 
@@ -61,12 +62,32 @@ public class FrontendCrudScaffoldWriter {
             entities.add(Map.of("name", entity.name(), "label", entity.name(), "plural", plural(entity.name()),
                     "fields", fields, "operations", operations));
         }
-        Map<String, Object> config = Map.of("appName", plan.appName(), "purpose", plan.purpose(),
+        boolean searchOnly = plan.pages().size() == 1 && plan.entities().size() == 1
+                && Pattern.compile("(?i)\\b(search|lookup|recommend)\\b")
+                        .matcher(plan.pages().getFirst().name() + " " + plan.pages().getFirst().description()).find();
+        String selectionDescription = plan.appName() + " " + plan.purpose() + " "
+                + plan.pages().stream().map(page -> page.name() + " " + page.description())
+                        .collect(java.util.stream.Collectors.joining(" ")) + " "
+                + plan.acceptanceCriteria().stream().map(ImplementationPlan.AcceptanceCriterion::description)
+                        .collect(java.util.stream.Collectors.joining(" "));
+        boolean selectionOnly = plan.pages().size() == 1 && plan.entities().size() == 1
+                && Pattern.compile("(?i)\\b(select|selection|selector|choose|choice|pick)\\b").matcher(selectionDescription).find()
+                && !Pattern.compile("(?i)\\b(add|create|edit|update|delete) (?:a |an |the )?(?:record|figure|item|entity)s?\\b")
+                        .matcher(plan.pages().getFirst().name() + " " + plan.pages().getFirst().description()).find();
+        boolean animatedSelection = selectionOnly && Pattern.compile("(?i)\\b(three\\.?js|3d|walk|walking|roam|roaming|wander|wandering|animation)\\b")
+                .matcher(selectionDescription).find();
+        Map<String, Object> config = Map.of("appName", plan.appName(), "purpose", plan.purpose(), "searchOnly", searchOnly,
+                "selectionOnly", selectionOnly, "animatedSelection", animatedSelection,
                 "pages", plan.pages().stream().map(page -> Map.of("name", page.name(), "description", page.description())).toList(),
                 "entities", entities);
         try {
             String configSource = "export const APP_CONFIG = Object.freeze(" + json.writeValueAsString(config) + ");\n";
-            return Map.of(CONFIG, configSource, WORKSPACE, workspaceSource(), STYLES, stylesSource());
+            Map<String, String> files = new LinkedHashMap<>();
+            files.put(CONFIG, configSource);
+            files.put(WORKSPACE, workspaceSource(animatedSelection));
+            files.put(STYLES, stylesSource());
+            if (animatedSelection) files.put(FIGURE_WANDERER, FigureWandererSource.source());
+            return Map.copyOf(files);
         } catch (JsonProcessingException error) {
             throw new IllegalArgumentException("Frontend CRUD configuration could not be serialized.", error);
         }
@@ -103,11 +124,12 @@ public class FrontendCrudScaffoldWriter {
         return value + "s";
     }
 
-    private String workspaceSource() {
-        return """
+    private String workspaceSource(boolean animatedSelection) {
+        String source = """
                 import { useEffect, useState } from 'react';
                 import { ApiError, apiRequest } from './api.js';
                 import { APP_CONFIG } from './crudConfig.js';
+                /*FIGURE_WANDERER_IMPORT*/
                 import './CrudWorkspace.css';
 
                 function blankValues(entity) {
@@ -146,14 +168,36 @@ public class FrontendCrudScaffoldWriter {
                   return typeof value === 'string' ? value.trim() : value;
                 }
 
+                function rankRecords(entity, records, query) {
+                  const terms = [...new Set(String(query).toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length > 1))];
+                  if (!terms.length) return [];
+                  const phrase = terms.join(' ');
+                  return records.map((record) => {
+                    const searchable = entity.fields.filter((field) => !/photo|image|url/i.test(field.name))
+                      .map((field) => String(record[field.name] ?? '').toLowerCase());
+                    let score = 0;
+                    for (const term of terms) for (const value of searchable) {
+                      if (value.split(/[^a-z0-9]+/).includes(term)) score += 2;
+                      else if (value.includes(term)) score += 1;
+                    }
+                    if (searchable.some((value) => value.includes(phrase))) score += 2;
+                    return { record, score };
+                  }).filter((item) => item.score > 0)
+                    .sort((left, right) => right.score - left.score
+                      || displayName(entity, left.record).localeCompare(displayName(entity, right.record)))
+                    .slice(0, 3).map((item) => item.record);
+                }
+
                 function EntityWorkspace({ entity }) {
                   const [records, setRecords] = useState([]);
+                  const [query, setQuery] = useState('');
                   const [values, setValues] = useState(() => blankValues(entity));
                   const [editingId, setEditingId] = useState(null);
                   const [fieldErrors, setFieldErrors] = useState({});
                   const [error, setError] = useState('');
                   const [loading, setLoading] = useState(true);
                   const [saving, setSaving] = useState(false);
+                  const [selectedRecord, setSelectedRecord] = useState(null);
 
                   async function loadRecords() {
                     setLoading(true);
@@ -228,6 +272,78 @@ public class FrontendCrudScaffoldWriter {
                     setFieldErrors({});
                   }
 
+                  if (APP_CONFIG.selectionOnly) {
+                    const nameField = entity.fields.find((field) => field.name.toLowerCase() === 'name') || entity.fields[0];
+                    function choose(record) {
+                      setSelectedRecord(record);
+                      window.dispatchEvent(new CustomEvent('factory:entity-selected', {
+                        detail: { entity: entity.name, record },
+                      }));
+                    }
+                    function clearSelection() {
+                      setSelectedRecord(null);
+                      window.dispatchEvent(new CustomEvent('factory:entity-cleared', { detail: { entity: entity.name } }));
+                    }
+                    return (
+                      <section className="figure-selector" aria-labelledby="figure-selector-title">
+                        <h2 id="figure-selector-title">Choose a figure</h2>
+                        {error && <div className="crud-error" role="alert"><span>{error}</span>
+                          <button className="crud-secondary" type="button" onClick={loadRecords}>Try again</button></div>}
+                        {loading ? <p className="crud-status" role="status">Loading supported figures…</p>
+                          : error ? null
+                            : records.length === 0 ? <p className="crud-status crud-empty" role="status">No figures are available.</p>
+                            : <div className="figure-selector__options" role="group" aria-label="Supported figures">
+                              {records.map((record) => <button className="figure-selector__option" type="button"
+                                key={record.id} onClick={() => choose(record)}
+                                aria-pressed={selectedRecord?.id === record.id}
+                                aria-label={`Choose ${String(record[nameField.name] ?? entity.label)}`}>
+                                {String(record[nameField.name] ?? entity.label)}
+                              </button>)}
+                            </div>}
+                        {APP_CONFIG.animatedSelection && <div className="figure-selector__active">
+                          <p role="status">{selectedRecord
+                            ? `${String(selectedRecord[nameField.name] ?? entity.label)} is walking around the screen.`
+                            : 'Choose a figure to start its walk.'}</p>
+                          <button className="figure-selector__clear" type="button" onClick={clearSelection}
+                            disabled={!selectedRecord}>Clear</button>
+                        </div>}
+                        /*FIGURE_WANDERER_RENDER*/
+                      </section>
+                    );
+                  }
+
+                  if (APP_CONFIG.searchOnly) {
+                    const matches = rankRecords(entity, records, query);
+                    const nameField = entity.fields.find((field) => field.name.toLowerCase() === 'name') || entity.fields[0];
+                    const photoField = entity.fields.find((field) => /photo|image/i.test(field.name));
+                    return (
+                      <section className="catalog-search" aria-labelledby="catalog-search-title">
+                        <div className="catalog-search__intro"><p className="crud-eyebrow">LOCAL BREED GUIDE</p>
+                          <h2 id="catalog-search-title">Find your kind of cat</h2>
+                          <p>Describe the traits you want. {APP_CONFIG.appName} ranks the closest matches in its loaded catalog.</p>
+                        </div>
+                        <label className="catalog-search__label" htmlFor="catalog-search-query">Describe a cat</label>
+                        <input id="catalog-search-query" className="catalog-search__input" type="search"
+                          placeholder="Try: fluffy, gentle, playful companion" value={query}
+                          onChange={(event) => setQuery(event.target.value)} />
+                        {error && <div className="crud-error" role="alert"><span>{error}</span>
+                          <button className="crud-secondary" type="button" onClick={loadRecords}>Try again</button></div>}
+                        <p className="catalog-search__status" role="status">{loading ? 'Loading the breed catalog…'
+                          : query.trim() ? `${matches.length} top matches` : `${records.length} breeds ready to explore`}</p>
+                        {query.trim() && !loading && matches.length === 0 && <p className="crud-status">No close matches yet. Try describing different traits.</p>}
+                        <ol className="catalog-results" aria-label="Top three cat breed recommendations">
+                          {matches.map((record) => <li key={record.id}><article className="catalog-card">
+                            {photoField && record[photoField.name] && <img className="catalog-card__photo"
+                              src={record[photoField.name]} alt={`${record[nameField.name]} cat`} />}
+                            <div><h3>{String(record[nameField.name] ?? entity.label)}</h3>
+                              {entity.fields.filter((field) => field !== nameField && field !== photoField)
+                                .map((field) => <p key={field.name}><b>{field.label}:</b> {String(record[field.name] ?? '')}</p>)}</div>
+                          </article></li>)}
+                        </ol>
+                      </section>
+                    );
+                  }
+
                   return (
                     <section className="crud-entity" aria-labelledby={`entity-${entity.label}`}>
                       <div className="crud-entity__heading">
@@ -284,11 +400,42 @@ public class FrontendCrudScaffoldWriter {
                 }
                 export default CrudWorkspace;
                 """;
+        String importSource = animatedSelection ? "import FigureWanderer from './FigureWanderer.jsx';" : "";
+        String renderSource = animatedSelection
+                ? "{selectedRecord && <FigureWanderer figureName={String(selectedRecord[nameField.name] ?? entity.label)} />}"
+                : "";
+        return source.replace("/*FIGURE_WANDERER_IMPORT*/", importSource)
+                .replace("/*FIGURE_WANDERER_RENDER*/", renderSource);
     }
 
     private String stylesSource() {
         return """
                 .crud-workspaces { display: grid; gap: 24px; }
+                .figure-selector { position: relative; z-index: 4; display: grid; gap: 14px; justify-items: start; }
+                .figure-selector h2 { margin: 0; }
+                .figure-selector__options { display: flex; flex-wrap: wrap; gap: 10px; }
+                .figure-selector__option { min-height: 44px; padding: 10px 18px; border: 1px solid #d6dfd8; border-radius: 999px; background: #fff; color: #23392d; font: inherit; font-weight: 700; cursor: pointer; }
+                .figure-selector__option:hover { border-color: #3b765a; background: #edf5ef; }
+                .figure-selector__option:focus-visible { outline: 3px solid #6c91ff; outline-offset: 3px; }
+                .figure-selector__active { display: flex; align-items: center; gap: 12px; }
+                .figure-selector__active p { margin: 0; }
+                .figure-selector__clear { min-height: 44px; padding: 10px 20px; border: 1px solid #d6dfd8; border-radius: 999px; background: #23392d; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+                .figure-selector__clear:disabled { opacity: .48; cursor: not-allowed; }
+                .figure-wanderer { position: fixed; z-index: 1; inset: 0; width: 100vw; height: 100vh; height: 100dvh; pointer-events: none; }
+                .figure-wanderer canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+                .catalog-search { max-width: 860px; margin: 0 auto; padding: clamp(20px, 5vw, 48px); border: 1px solid #e1e7e1; border-radius: 24px; background: #fff; box-shadow: 0 16px 55px #1937290d; }
+                .catalog-search__intro { margin-bottom: 30px; text-align: center; }
+                .catalog-search__intro h2 { margin: 8px 0; font-size: clamp(1.7rem, 5vw, 2.5rem); }
+                .catalog-search__intro p:last-child { color: #64736a; }
+                .catalog-search__label { display: block; margin-bottom: 8px; font-weight: 700; }
+                .catalog-search__input { width: 100%; min-height: 56px; padding: 14px 18px; border: 1px solid #b9c9bd; border-radius: 14px; font: inherit; font-size: 1.05rem; }
+                .catalog-search__input:focus-visible { outline: 3px solid #6c91ff; outline-offset: 2px; }
+                .catalog-search__status { min-height: 1.5em; margin: 12px 0; color: #536159; }
+                .catalog-results { display: grid; gap: 14px; margin: 22px 0 0; padding: 0; list-style: none; }
+                .catalog-card { display: grid; grid-template-columns: minmax(100px, 170px) 1fr; gap: 18px; padding: 16px; border: 1px solid #e5ebe5; border-radius: 16px; }
+                .catalog-card__photo { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 11px; background: #edf2ee; }
+                .catalog-card h3 { margin: 2px 0 9px; font-size: 1.2rem; }
+                .catalog-card p { margin: 5px 0; color: #5d6a64; font-size: .9rem; }
                 .crud-entity { padding: clamp(18px, 3vw, 30px); border: 1px solid #e1e7e1; border-radius: 20px; background: #fff; box-shadow: 0 12px 40px #1937290a; }
                 .crud-entity__heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; }
                 .crud-entity__heading h2 { margin: 0; font-size: 1.45rem; }
@@ -319,6 +466,8 @@ public class FrontendCrudScaffoldWriter {
                 .crud-record__copy p span { font-weight: 700; }
                 .crud-record__actions { display: flex; flex: 0 0 auto; gap: 7px; }
                 @media (max-width: 760px) {
+                  .catalog-card { grid-template-columns: 1fr; }
+                  .catalog-card__photo { max-height: 220px; }
                   .crud-entity__grid { grid-template-columns: 1fr; }
                   .crud-record { align-items: flex-start; flex-wrap: wrap; }
                   .crud-record__actions { width: 100%; justify-content: flex-end; }

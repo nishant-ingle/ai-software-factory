@@ -38,3 +38,6 @@ factory:
     max-concurrent-activities: ${FACTORY_MAX_CONCURRENT_ACTIVITIES:2}
     activity-max-attempts: ${FACTORY_ACTIVITY_MAX_ATTEMPTS:2}
     max-repairs: ${FACTORY_MAX_REPAIRS:2}
+logging:
+  level:
+    io.temporal.internal.sync.WorkflowExecutionHandler: ERROR

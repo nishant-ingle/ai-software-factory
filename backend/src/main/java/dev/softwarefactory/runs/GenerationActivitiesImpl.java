@@ -2,9 +2,11 @@ package dev.softwarefactory.runs;
 
 import dev.softwarefactory.runs.RunContracts.Stage;
 import dev.softwarefactory.runs.RunContracts.StageResult;
+import dev.softwarefactory.runs.RunContracts.StageDisposition;
 import dev.softwarefactory.runs.RunContracts.QualityDecisionResult;
 import io.temporal.failure.ApplicationFailure;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -55,11 +57,13 @@ public class GenerationActivitiesImpl implements GenerationActivities {
                     "Stage " + stage + " is not configured yet. Its owning epic must register a GenerationStageHandler.",
                     "StageNotConfigured");
         }
-        return handler.execute(runId, workspaces.workspaceFor(runId), attempt, repairContext);
+        Path workspace = stage == Stage.PREFLIGHT ? workspaces.workspacePathFor(runId) : workspaces.workspaceFor(runId);
+        return handler.execute(runId, workspace, attempt, repairContext);
     }
 
     @Override public void finishStage(UUID runId, Stage stage, int attempt, StageResult result) {
-        String status = result.passed() ? "COMPLETED" : "FAILED";
+        String status = result.disposition() == StageDisposition.NOT_DELIVERABLE ? "BLOCKED"
+                : result.passed() ? "COMPLETED" : "FAILED";
         String summary = result.passed() ? null : safe(result.summary());
         db.update("UPDATE generation_stage SET status=?,completed_at=?,error_summary=? WHERE run_id=? AND stage=? AND attempt=?",
                 status, Timestamp.from(Instant.now()), summary, runId.toString(), stage.name(), attempt);
@@ -90,12 +94,17 @@ public class GenerationActivitiesImpl implements GenerationActivities {
                 Timestamp.from(Instant.now()), runId.toString());
     }
 
+    @Override public void markNotDeliverable(UUID runId, String safeSummary) {
+        db.update("UPDATE generation_run SET status='NOT_DELIVERABLE',current_stage='PREFLIGHT',error_summary=?,updated_at=? WHERE id=?",
+                safe(safeSummary), Timestamp.from(Instant.now()), runId.toString());
+    }
+
     @Override public void failRun(UUID runId, Stage stage, String safeSummary) {
         db.update("UPDATE generation_run SET status='FAILED',current_stage=?,error_summary=?,updated_at=? WHERE id=?",
                 stage == null ? null : stage.name(), safe(safeSummary), Timestamp.from(Instant.now()), runId.toString());
         // The run's terminal state must not depend on workspace availability. A report failure
         // can be retried, but the dashboard should never leave a failed workflow looking active.
-        qualityReports.generate(runId, "FAILED", safe(safeSummary));
+        if (stage != Stage.PREFLIGHT) qualityReports.generate(runId, "FAILED", safe(safeSummary));
     }
 
     private String safe(String value) {

@@ -5,9 +5,12 @@ AI Software Factory turns an app idea into a generated Spring Boot and React CRU
 ## What happens
 
 ```text
-Idea → requirements conversation → review and confirmation → plan and tests
+Idea → requirements conversation → review and confirmation → pre-flight check
+     → plan and tests
      → backend and frontend generation → quality checks → project download
 ```
+
+The E8 pre-flight check assesses the complete confirmed request before test authoring or project setup. It checks known capability limits, validates a candidate plan against the confirmed requirements, verifies requirement-to-plan evidence, and checks the local build tools and templates. If anything is unsupported or unverified, the run stops before creating a generated project and shows the blocker. A ready result continues into planning and generation with that same validated plan.
 
 The Temporal workflow runs planning, test authoring, workspace setup, backend generation, frontend generation, and quality checks in order. When checks fail, the factory can make a limited number of targeted repairs and rerun checks. A run is marked complete only when its required automated checks pass. Automated checks cannot guarantee that an app has no bugs; review and try the generated app yourself.
 
@@ -85,11 +88,13 @@ To stop the factory, press `Ctrl+C` in each terminal. Keep Temporal running whil
 
 3. Review the final requirements summary. Resolve open questions and select **Confirm requirements and start generation**. Chat messages alone do not start a run.
 
-4. Follow the run page as the factory plans the app, writes tests, generates the backend and frontend, and runs quality checks. Repairs are bounded by `FACTORY_MAX_REPAIRS` (default `2`). If a run fails, review its report; a partial project may still be downloadable.
+4. The pre-flight check reviews the full request. If it finds an unsupported capability, missing prerequisite, or requirement without a verified plan mapping, it explains the blocker and stops before creating a project. If it passes, the same validated plan continues into the generation workflow.
 
-5. When files are ready, download the run-specific ZIP or inspect the local workspace. The generated app is stored under `output-projects/<run-id>/` at the repository root by default. Set `FACTORY_WORKSPACE_ROOT` to change the workspace root.
+5. Follow the run page as the factory plans the app, writes tests, generates the backend and frontend, and runs quality checks. Repairs are bounded by `FACTORY_MAX_REPAIRS` (default `2`). If a run fails, review its report; a partial project may still be downloadable.
 
-The current template supports CRUD apps. It does not implement real scheduled reminders, background timers, audio playback, file uploads, or other unsupported capabilities. Planning reports unsupported or blocking requests rather than silently pretending they work.
+6. When files are ready, download the run-specific ZIP or inspect the local workspace. The generated app is stored under `output-projects/<run-id>/` at the repository root by default. Set `FACTORY_WORKSPACE_ROOT` to change the workspace root.
+
+The current generator supports CRUD apps, local search over loaded collection records, read-only collection selectors, and a narrow single-page selector with locally modeled Three.js figures. The pre-flight catalog blocks capabilities the current generator cannot deliver, including authentication, payment processing, third-party services, video, audio playback, real-time messaging, file storage, notifications, scheduled/background jobs, multi-tenancy, native mobile apps, and remote deployment. Its complexity matrix includes supported requests that proceed through real builds and browser checks, plus unsupported requests that must stop before project setup. A ready result confirms a verified delivery path; it does not guarantee a generated app is free of defects.
 
 ## Run a generated app
 
@@ -152,7 +157,7 @@ The CRUD template has its own frontend and backend checks under `templates/crud-
 
 ## Browser end-to-end acceptance
 
-The Playwright journey in `frontend/e2e/factory-journey.spec.js` uses Chromium to operate the actual UI and API. It creates a water tracker, revises it into a garage vehicle manager, adds fields in a second revision, and verifies that all three confirmed runs complete with passing quality reports and separate downloadable projects. It uses the configured live LLM provider and performs three full generation runs, so it takes longer and consumes model/build resources than the unit suites.
+The Playwright suite uses Chromium to operate the actual UI and API. `frontend/e2e/factory-journey.spec.js` checks draft recovery, multi-revision handoff, and twelve additional app prompts across CRUD domains. `frontend/e2e/manupedia.spec.js` creates a local cat-breed search app, then starts the generated Spring Boot and React apps and checks the search results in the browser. The ManuPedia scenario uses the configured live LLM provider and one full generation run, so it takes longer and consumes model/build resources than the unit suites.
 
 Start Temporal and the API as described above. For safe repeatable runs, use a temporary `FACTORY_DB_URL` and `FACTORY_WORKSPACE_ROOT`, and a disposable Temporal dev database. Then install the browser and run:
 
@@ -162,4 +167,6 @@ npx --prefix frontend exec playwright install chromium
 npm --prefix frontend run test:e2e
 ```
 
-Playwright starts the Vite UI automatically. The API must be reachable at `http://127.0.0.1:8080`; set `FACTORY_E2E_API_URL` or `FACTORY_E2E_UI_URL` if you use different addresses. On a failure, Playwright saves a trace, screenshot, and video under `frontend/test-results/`.
+Playwright starts an isolated Vite UI on port 5174. The API must be reachable at `http://127.0.0.1:8080`; set `FACTORY_E2E_API_URL` for another API address. Vite proxies browser calls through `/api` using that same API address; set `VITE_API_PROXY_TARGET` to override the proxy target. Set `FACTORY_E2E_UI_URL` only when reusing an already-running alternate UI. On a failure, Playwright saves a trace, screenshot, and video under `frontend/test-results/`.
+
+To run only the generated-app journey, use `npm --prefix frontend run test:e2e -- --grep ManuPedia`. It leaves the generated project under `output-projects/<run-id>` and verifies the app itself after the factory quality stage. Playwright records video for successful runs as well as failures.

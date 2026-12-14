@@ -10,6 +10,7 @@ import dev.softwarefactory.planning.ImplementationPlan.PlannedField;
 import dev.softwarefactory.testing.TestAuthoringManifest.ApiCheck;
 import dev.softwarefactory.testing.TestAuthoringManifest.AuthoredTest;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,13 +36,23 @@ final class BackendIntegrationTestWriter {
             String packageName = BackendNames.packageName(entity.name());
             String path = "backend/src/test/java/generated/app/" + packageName + "/" + className + ".java";
             String source = source(className, entity, operations);
-            List<String> criteria = operations.stream().flatMap(operation -> safe(operation.acceptanceCriterionIds()).stream())
-                    .distinct().toList();
+            List<String> criteria = criteriaFor(plan, operations);
             List<ApiCheck> checks = operations.stream()
                     .map(operation -> new ApiCheck(operation.method(), operation.path())).toList();
             tests.add(new AuthoredTest(path, "BACKEND_INTEGRATION", criteria, List.of(), checks, "RED", source));
         }
         return List.copyOf(tests);
+    }
+
+    private List<String> criteriaFor(ImplementationPlan plan, List<ApiOperation> operations) {
+        LinkedHashSet<String> criteria = new LinkedHashSet<>();
+        operations.stream().flatMap(operation -> safe(operation.acceptanceCriterionIds()).stream()).forEach(criteria::add);
+        Set<String> operationSources = operations.stream().flatMap(operation -> safe(operation.sourceRequirementIds()).stream())
+                .collect(java.util.stream.Collectors.toSet());
+        safe(plan.acceptanceCriteria()).stream()
+                .filter(criterion -> safe(criterion.sourceRequirementIds()).stream().anyMatch(operationSources::contains))
+                .map(ImplementationPlan.AcceptanceCriterion::id).forEach(criteria::add);
+        return List.copyOf(criteria);
     }
 
     List<AuthoredTest> create(ImplementationPlan plan, List<AuthoredTest> modelTests) throws JsonProcessingException {

@@ -80,4 +80,4 @@ The checks run during E1 completion were `mvn -o test -q` (10 tests passed) and 
 
 ## Handoff and limits
 
-E1 hands E2A a durable submission tied to an immutable requirements snapshot. E2A is responsible for starting and observing the Temporal run; planning, test authoring, app generation, quality checks, and project handoff belong to later epics. E1 does not validate whether every requested capability can be generated; E2B reports unsupported or blocking requirements during planning.
+E1 hands E2A a durable submission tied to an immutable requirements snapshot. E2A is responsible for starting and observing the Temporal run; planning, test authoring, app generation, quality checks, and project handoff belong to later epics. E1 does not validate whether every requested capability can be generated; the current E2B planner reports unsupported or blocking requirements during planning. The planned E8 epic adds this deliverability gate before planning.

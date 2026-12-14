@@ -32,7 +32,7 @@ class PlannerAgentTest {
         assertEquals("Book tracker", result.appName());
         assertTrue(capturedSystem.get().contains("test profile instructions"));
         assertTrue(capturedSystem.get().contains("test shared instructions"));
-        assertTrue(capturedSystem.get().contains("Do not invent entities"));
+        assertTrue(capturedSystem.get().contains("Do not infer unrelated data or features"));
         assertTrue(capturedUser.get().contains("Track books I have read"));
         assertTrue(capturedUser.get().contains("feature:Add a book"));
     }

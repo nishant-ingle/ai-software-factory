@@ -1,6 +1,7 @@
 package dev.softwarefactory.testing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,6 +20,62 @@ import org.junit.jupiter.api.io.TempDir;
 
 class TestAuthoringAgentTest {
     @TempDir Path temp;
+
+    @Test
+    void replacesModelInventedSelectorTestHooksWithTheRealAnimatedSelectorContract() throws Exception {
+        ImplementationPlan plan = new ImplementationPlan("1.0", "Critter Parade", "A playful figure selector",
+                List.of(), List.of(new ImplementationPlan.PlannedEntity("SupportedFigure", "A supported figure",
+                        List.of(new ImplementationPlan.PlannedField("name", "string", List.of())), List.of())),
+                List.of(new ImplementationPlan.ApiOperation("SupportedFigure", "List supported figures", "GET",
+                        "/api/supported-figures", "Return supported figure names", List.of(), List.of("AC-1"))),
+                List.of(new ImplementationPlan.Page("Figure Selector", "Choose a 3D figure to walk around the screen.",
+                        List.of(), List.of("AC-1"))),
+                List.of(new ImplementationPlan.AcceptanceCriterion("AC-1",
+                        "Select a figure, watch it walk, and clear the animated scene.", List.of())),
+                List.of(), List.of(), List.of(), List.of());
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        List<AuthoredTest> authored = base.tests().stream().map(test -> "FRONTEND_COMPONENT".equals(test.kind())
+                ? new AuthoredTest("frontend/src/App.test.jsx", test.kind(), List.of("AC-1"), List.of("Figure Selector"),
+                        List.of(), "RED", "import { test, expect } from 'vitest';\n"
+                                + "test('renders 3D figure animation', () => { expect(document.querySelector('[data-testid=\\\"3d-figure-animation\\\"]')).toBeTruthy(); });\n")
+                : "FRONTEND_API".equals(test.kind()) || "E2E".equals(test.kind())
+                        ? new AuthoredTest(test.path(), test.kind(), List.of("AC-1"), test.pageNames(),
+                                List.of(new TestAuthoringManifest.ApiCheck("GET", "/api/supported-figures")),
+                                test.expectedInitialStatus(), test.contents())
+                : test).toList();
+        TestAuthoringManifest candidate = new TestAuthoringManifest("1.0", "1.0",
+                List.of(new CriterionDisposition("AC-1", "AUTOMATED", "")), authored);
+
+        TestAuthoringManifest result = agent((system, user) -> write(candidate)).author(plan);
+
+        AuthoredTest component = result.tests().stream().filter(test -> "FRONTEND_COMPONENT".equals(test.kind()))
+                .findFirst().orElseThrow();
+        assertTrue(component.contents().contains("Choose Horse"));
+        assertTrue(component.contents().contains("Choose Dog"));
+        assertTrue(component.contents().contains("Clear"));
+        assertTrue(component.contents().contains("vi.mock("));
+        assertFalse(component.contents().contains("data-testid"));
+        assertFalse(component.contents().contains("3d-figure-animation"));
+    }
+
+    @Test
+    void replacesDescribeOnlyFrontendApiSuitesWithExecutableContractTests() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        AuthoredTest original = base.tests().stream().filter(test -> "FRONTEND_API".equals(test.kind()))
+                .findFirst().orElseThrow();
+        AuthoredTest emptySuite = new AuthoredTest(original.path(), original.kind(), original.criterionIds(),
+                original.pageNames(), original.apiChecks(), original.expectedInitialStatus(),
+                "import { describe } from 'vitest';\n"
+                        + "describe('supported figures API', () => {});\n");
+        TestAuthoringManifest invalid = replace(base, base.tests().indexOf(original), emptySuite);
+
+        TestAuthoringManifest result = agent((system, user) -> write(invalid)).author(TestAuthoringFixtures.plan());
+
+        AuthoredTest executable = result.tests().stream().filter(test -> "FRONTEND_API".equals(test.kind())
+                && test.path().equals("frontend/src/factory-api-contract.test.js")).findFirst().orElseThrow();
+        assertTrue(executable.contents().contains("it(\"GET /api/books\""));
+        assertTrue(executable.contents().contains("vi.stubGlobal('fetch', fetchMock)"));
+    }
 
     @Test
     void loadsSharedAndTesterInstructionsAndReturnsTraceableTestArtifacts() throws Exception {
@@ -158,6 +215,31 @@ class TestAuthoringAgentTest {
     }
 
     @Test
+    void rewritesComponentTestsWhoseAppImportEscapesTheFrontendSourceRoot() throws Exception {
+        TestAuthoringManifest base = TestAuthoringFixtures.manifest();
+        AuthoredTest component = base.tests().stream().filter(test -> "FRONTEND_COMPONENT".equals(test.kind()))
+                .findFirst().orElseThrow();
+        AuthoredTest invalidRelativeImport = new AuthoredTest("frontend/src/searchCatBreeds.test.jsx", component.kind(),
+                component.criterionIds(), component.pageNames(), component.apiChecks(), component.expectedInitialStatus(),
+                "import { render, screen } from '@testing-library/react';\n"
+                        + "import { test, expect } from 'vitest';\n"
+                        + "import App from '../App';\n"
+                        + "test('displays the search cat breeds screen', () => {\n"
+                        + "  render(<App />);\n"
+                        + "  expect(screen.getByText(/search cat breeds/i)).toBeInTheDocument();\n"
+                        + "});\n");
+        TestAuthoringManifest invalid = replace(base, base.tests().indexOf(component), invalidRelativeImport);
+
+        TestAuthoringManifest result = agent((system, user) -> write(invalid)).author(TestAuthoringFixtures.plan());
+
+        AuthoredTest normalized = result.tests().stream()
+                .filter(test -> "frontend/src/searchCatBreeds.test.jsx".equals(test.path())).findFirst().orElseThrow();
+        assertTrue(normalized.contents().contains("import App from './App.jsx'"));
+        assertTrue(!normalized.contents().contains("import App from '../App'"));
+        assertTrue(normalized.contents().contains("name: \"Library\""));
+    }
+
+    @Test
     void acceptsExplicitManualCriteriaAndRejectsAnEmptyManualReason() throws Exception {
         ImplementationPlan basePlan = TestAuthoringFixtures.plan();
         ImplementationPlan plan = new ImplementationPlan(basePlan.schemaVersion(), basePlan.appName(), basePlan.purpose(),
@@ -237,12 +319,19 @@ class TestAuthoringAgentTest {
     }
 
     @Test
-    void acceptsApiTestThatUsesSharedClientWithoutInlineRouteLiteral() throws Exception {
+    void acceptsApiTestThatUsesTheSharedFetchClient() throws Exception {
         TestAuthoringManifest base = TestAuthoringFixtures.manifest();
         AuthoredTest apiTest = base.tests().get(1);
         AuthoredTest sharedClientTest = new AuthoredTest(apiTest.path(), apiTest.kind(), apiTest.criterionIds(),
                 apiTest.pageNames(), apiTest.apiChecks(), apiTest.expectedInitialStatus(),
-                "import { it, expect } from 'vitest';\nit('calls the shared books client', () => { expect(booksApi.list).toBeDefined(); });\n");
+                "import { expect, it, vi } from 'vitest';\n"
+                        + "import { apiRequest } from './api.js';\n"
+                        + "it('calls the shared books client', async () => {\n"
+                        + "  const fetchMock = vi.fn().mockResolvedValue({ status: 200, ok: true, text: async () => '' });\n"
+                        + "  vi.stubGlobal('fetch', fetchMock);\n"
+                        + "  await apiRequest('GET', '/api/books');\n"
+                        + "  expect(fetchMock).toHaveBeenCalled();\n"
+                        + "});\n");
         TestAuthoringManifest manifest = replace(base, 1, sharedClientTest);
 
         assertEquals(manifest, agent((s, u) -> write(manifest)).author(TestAuthoringFixtures.plan()));
@@ -352,7 +441,14 @@ class TestAuthoringAgentTest {
         AuthoredTest original = base.tests().get(1);
         AuthoredTest parameterized = new AuthoredTest(original.path(), original.kind(), original.criterionIds(),
                 original.pageNames(), original.apiChecks(), original.expectedInitialStatus(),
-                "import { it, expect } from 'vitest';\nit.each([1, 2])('calls the shared API client', value => { expect(value).toBeGreaterThan(0); });\n");
+                "import { it, expect, vi } from 'vitest';\n"
+                        + "import { apiRequest } from './api.js';\n"
+                        + "it.each([['GET', '/api/books']])('%s %s', async (method, path) => {\n"
+                        + "  const fetchMock = vi.fn().mockResolvedValue({ status: 200, ok: true, text: async () => '' });\n"
+                        + "  vi.stubGlobal('fetch', fetchMock);\n"
+                        + "  await apiRequest(method, path);\n"
+                        + "  expect(fetchMock).toHaveBeenCalled();\n"
+                        + "});\n");
         TestAuthoringManifest manifest = replace(base, 1, parameterized);
 
         assertEquals(manifest, agent((s, u) -> write(manifest)).author(TestAuthoringFixtures.plan()));
@@ -464,34 +560,31 @@ class TestAuthoringAgentTest {
     }
 
     @Test
-    void retriesSeveralTimesWhenAnAutomatedCriterionIsNotLinkedToATest() throws Exception {
+    void downgradesAnUnlinkedAutomatedCriterionToManualWhenNoTestTargetExists() throws Exception {
         ImplementationPlan basePlan = TestAuthoringFixtures.plan();
         ImplementationPlan plan = new ImplementationPlan(basePlan.schemaVersion(), basePlan.appName(), basePlan.purpose(),
                 basePlan.sourceRequirementIds(), basePlan.entities(), basePlan.apiOperations(), basePlan.pages(),
                 List.of(basePlan.acceptanceCriteria().getFirst(),
-                        new ImplementationPlan.AcceptanceCriterion("AC-2", "Reader can open a saved book", List.of())),
+                        new ImplementationPlan.AcceptanceCriterion("AC-2", "Search uses deterministic local matching",
+                                List.of("constraint:Search uses deterministic local matching"))),
                 basePlan.assumptions(), basePlan.unsupportedRequirements(), basePlan.blockers(), basePlan.dependencies());
         TestAuthoringManifest base = TestAuthoringFixtures.manifest();
         List<TestAuthoringManifest.CriterionDisposition> criteria = List.of(
                 new TestAuthoringManifest.CriterionDisposition("AC-1", "AUTOMATED", ""),
                 new TestAuthoringManifest.CriterionDisposition("AC-2", "AUTOMATED", ""));
         TestAuthoringManifest uncovered = new TestAuthoringManifest("1.0", "1.0", criteria, base.tests());
-        List<AuthoredTest> linkedTests = new java.util.ArrayList<>(base.tests());
-        AuthoredTest first = linkedTests.getFirst();
-        linkedTests.set(0, new AuthoredTest(first.path(), first.kind(), List.of("AC-1", "AC-2"), first.pageNames(),
-                first.apiChecks(), first.expectedInitialStatus(), first.contents()));
-        TestAuthoringManifest covered = new TestAuthoringManifest("1.0", "1.0", criteria, linkedTests);
         AtomicInteger calls = new AtomicInteger();
 
         TestAuthoringManifest result = agent((system, user) -> {
-            int call = calls.getAndIncrement();
-            if (call < 3) return write(uncovered);
-            assertTrue(user.contains("Automated criterion 'AC-2' has no linked test."));
-            return write(covered);
+            calls.incrementAndGet();
+            return write(uncovered);
         }).author(plan);
 
-        assertEquals(covered, result);
-        assertEquals(4, calls.get());
+        assertEquals("AUTOMATED", result.criteria().getFirst().disposition());
+        assertEquals("MANUAL", result.criteria().get(1).disposition());
+        assertTrue(result.criteria().get(1).reason().contains("human review"));
+        assertTrue(result.tests().stream().noneMatch(test -> test.criterionIds().contains("AC-2")));
+        assertEquals(1, calls.get());
     }
 
     @Test

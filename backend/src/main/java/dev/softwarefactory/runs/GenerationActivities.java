@@ -17,5 +17,6 @@ public interface GenerationActivities {
             String failedCriterion, String failureSummary, String outcomeSummary);
     @ActivityMethod void recordQualityDecision(UUID runId, int qualityAttempt, QualityDecisionResult decision);
     @ActivityMethod void finishRun(UUID runId);
+    @ActivityMethod void markNotDeliverable(UUID runId, String safeSummary);
     @ActivityMethod void failRun(UUID runId, Stage stage, String safeSummary);
 }

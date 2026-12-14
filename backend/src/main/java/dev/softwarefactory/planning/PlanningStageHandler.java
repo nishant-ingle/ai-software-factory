@@ -3,6 +3,7 @@ package dev.softwarefactory.planning;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.softwarefactory.backend.BackendApiContractWriter;
 import dev.softwarefactory.requirements.RequirementDraft;
+import dev.softwarefactory.preflight.PreflightStore;
 import dev.softwarefactory.runs.GenerationStageHandler;
 import dev.softwarefactory.runs.RunContracts.Stage;
 import dev.softwarefactory.runs.RunContracts.StageResult;
@@ -25,14 +26,22 @@ public class PlanningStageHandler implements GenerationStageHandler {
     private final PlannerAgent planner;
     private final PlanValidator validator;
     private final BackendApiContractWriter contracts;
+    private final PreflightStore preflights;
 
     public PlanningStageHandler(JdbcTemplate db, ObjectMapper json, PlannerAgent planner, PlanValidator validator,
             BackendApiContractWriter contracts) {
+        this(db, json, planner, validator, contracts, new PreflightStore(db, json));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PlanningStageHandler(JdbcTemplate db, ObjectMapper json, PlannerAgent planner, PlanValidator validator,
+            BackendApiContractWriter contracts, PreflightStore preflights) {
         this.db = db;
         this.json = json;
         this.planner = planner;
         this.validator = validator;
         this.contracts = contracts;
+        this.preflights = preflights;
     }
 
     @Override
@@ -43,17 +52,23 @@ public class PlanningStageHandler implements GenerationStageHandler {
     @Override
     public StageResult execute(UUID runId, Path workspace, int attempt, StageResult repairContext) {
         RequirementDraft confirmed = loadConfirmedSnapshot(runId);
-        ImplementationPlan plan;
-        try {
-            plan = planner.createPlan(confirmed);
-        } catch (PlanningException error) {
-            if (error.retryable()) throw ApplicationFailure.newFailure(error.getMessage(), "PlannerProviderFailure");
-            throw ApplicationFailure.newNonRetryableFailure(error.getMessage(), "InvalidPlan");
-        }
-        writeArtifacts(workspace, plan);
+        ImplementationPlan plan = preflights.candidatePlan(runId).orElseGet(() -> {
+            if (preflights.hasReport(runId)) throw ApplicationFailure.newNonRetryableFailure(
+                    "Planning cannot continue because the pre-flight decision is not READY.", "PreflightBlocked");
+            // Existing Temporal histories created before E8 have no pre-flight record.
+            try { return planner.createPlan(confirmed); }
+            catch (PlanningException error) {
+                if (error.retryable()) throw ApplicationFailure.newFailure(error.getMessage(), "PlannerProviderFailure");
+                throw ApplicationFailure.newNonRetryableFailure(error.getMessage(), "InvalidPlan");
+            }
+        });
+        writeArtifacts(workspace, plan, preflights.report(runId));
         if (validator.hasBlockingRequirements(plan)) {
+            String blockers = String.join("; ", plan.blockers());
+            if (blockers.length() > 420) blockers = blockers.substring(0, 417) + "...";
             return new StageResult(false,
-                    "Planning found " + plan.blockers().size() + " blocking item(s); see .factory/plan.json in the run workspace.",
+                    "Planning blocked by " + plan.blockers().size() + " unsupported requirement(s): " + blockers
+                            + ". See .factory/plan.json for the full reasons.",
                     null, "E2B reported implementation blockers.");
         }
         return new StageResult(true, "Validated implementation plan and shared OpenAPI contract saved to .factory/plan.json and .factory/api-contract.json.", null, null);
@@ -77,7 +92,7 @@ public class PlanningStageHandler implements GenerationStageHandler {
         }
     }
 
-    private void writeArtifacts(Path workspace, ImplementationPlan plan) {
+    private void writeArtifacts(Path workspace, ImplementationPlan plan, Map<String,Object> preflightReport) {
         Path metadata = workspace.resolve(".factory");
         try {
             Files.createDirectories(metadata);
@@ -85,6 +100,8 @@ public class PlanningStageHandler implements GenerationStageHandler {
             byte[] contractContents = contracts.write(plan);
             writeAtomically(metadata.resolve("plan.json"), planContents);
             writeAtomically(metadata.resolve("api-contract.json"), contractContents);
+            if (!preflightReport.isEmpty()) writeAtomically(metadata.resolve("preflight-report.json"),
+                    json.writerWithDefaultPrettyPrinter().writeValueAsBytes(preflightReport));
         } catch (IllegalArgumentException error) {
             throw ApplicationFailure.newNonRetryableFailureWithCause("Validated plan cannot produce the shared OpenAPI contract: "
                     + error.getMessage(), "PlanContractInvalid", error);

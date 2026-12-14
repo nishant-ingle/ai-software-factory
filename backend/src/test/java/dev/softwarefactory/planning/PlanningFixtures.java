@@ -25,11 +25,15 @@ final class PlanningFixtures {
 
     static ImplementationPlan plan(RequirementDraft draft) {
         PlanValidator validator = new PlanValidator();
+        String entityName = draft.entities().getFirst().name();
+        String pathEntity = entityName.replaceAll("([a-z0-9])([A-Z])", "$1-$2").toLowerCase(java.util.Locale.ROOT);
+        String collectionPath = "/api/" + pathEntity + "s";
+        String itemPath = collectionPath + "/{identifier}";
         List<String> allSources = validator.sourceRequirements(draft).stream().map(ImplementationPlan.SourceRequirement::id).toList();
         List<PlannedField> fields = new ArrayList<>();
         for (RequirementDraft.Field field : draft.entities().getFirst().fields()) {
             fields.add(new PlannedField(field.name(), field.type(), field.optional(),
-                    List.of(PlanValidator.fieldId("Book", field.name()))));
+                    List.of(PlanValidator.fieldId(entityName, field.name()))));
         }
         List<AcceptanceCriterion> criteria = new ArrayList<>();
         List<ApiOperation> operations = new ArrayList<>();
@@ -38,28 +42,30 @@ final class PlanningFixtures {
             String feature = draft.features().get(index);
             String id = "AC-" + (index + 1);
             String featureRef = "feature:" + feature;
-            List<String> criterionSources = new ArrayList<>(List.of(featureRef, "entity:Book"));
+            List<String> criterionSources = new ArrayList<>(List.of(featureRef, "entity:" + entityName));
             if (index == 1 && !draft.screens().isEmpty()) criterionSources.add("screen:" + draft.screens().getFirst());
             if (index == 0 && !draft.users().isEmpty()) criterionSources.add("user:" + draft.users().getFirst());
             criteria.add(new AcceptanceCriterion(id, "User can " + feature.toLowerCase(), criterionSources));
-            operations.add(new ApiOperation("Book", feature, index == 0 ? "POST" : "GET",
-                    index == 0 ? "/api/books" : "/api/books", "Handle " + feature,
-                    List.of("entity:Book", featureRef), List.of(id)));
-            pages.add(new Page(index == 0 ? "Book form" : "Library", "Book management screen",
-                    List.of("screen:Library", "entity:Book", featureRef), List.of(id)));
+            operations.add(new ApiOperation(entityName, feature, index == 0 ? "POST" : "GET",
+                    collectionPath, "Handle " + feature,
+                    List.of("entity:" + entityName, featureRef), List.of(id)));
+            List<String> pageSources = new ArrayList<>(List.of("entity:" + entityName, featureRef));
+            if (!draft.screens().isEmpty()) pageSources.add("screen:" + draft.screens().getFirst());
+            pages.add(new Page(index == 0 ? entityName + " form" : "Library", entityName + " management screen",
+                    pageSources, List.of(id)));
         }
         String readFeature = draft.features().size() > 1 ? draft.features().get(1) : draft.features().getFirst();
         String readCriterion = draft.features().size() > 1 ? "AC-2" : "AC-1";
-        operations.add(new ApiOperation("Book", "Read a book", "GET", "/api/books/{bookId}", "Read a book",
-                List.of("entity:Book", "feature:" + readFeature), List.of(readCriterion)));
-        operations.add(new ApiOperation("Book", "Update a book", "PUT", "/api/books/{bookId}", "Update a book",
-                List.of("entity:Book", "feature:" + draft.features().getFirst()), List.of("AC-1")));
-        operations.add(new ApiOperation("Book", "Delete a book", "DELETE", "/api/books/{bookId}", "Delete a book",
-                List.of("entity:Book", "feature:" + draft.features().getFirst()), List.of("AC-1")));
+        operations.add(new ApiOperation(entityName, "Read a record", "GET", itemPath, "Read a record",
+                List.of("entity:" + entityName, "feature:" + readFeature), List.of(readCriterion)));
+        operations.add(new ApiOperation(entityName, "Update a record", "PUT", itemPath, "Update a record",
+                List.of("entity:" + entityName, "feature:" + draft.features().getFirst()), List.of("AC-1")));
+        operations.add(new ApiOperation(entityName, "Delete a record", "DELETE", itemPath, "Delete a record",
+                List.of("entity:" + entityName, "feature:" + draft.features().getFirst()), List.of("AC-1")));
         List<PlanAssumption> assumptions = draft.assumptions().stream()
                 .map(item -> new PlanAssumption(item, List.of("assumption:" + item))).toList();
         return new ImplementationPlan("1.0", draft.appName(), draft.purpose(), allSources,
-                List.of(new PlannedEntity("Book", "A book in the reading log", fields, List.of("entity:Book"))),
+                List.of(new PlannedEntity(entityName, "A confirmed " + entityName + " record", fields, List.of("entity:" + entityName))),
                 operations, pages, criteria, assumptions, List.of(), List.of(), List.of());
     }
 

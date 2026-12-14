@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.softwarefactory.runs.RunContracts.Stage;
 import dev.softwarefactory.runs.RunContracts.StageResult;
+import dev.softwarefactory.runs.RunContracts.StageDisposition;
 import dev.softwarefactory.runs.RunContracts.WorkflowInput;
 import dev.softwarefactory.runs.RunContracts.QualityDecisionResult;
 import io.temporal.client.WorkflowOptions;
@@ -40,7 +41,7 @@ class GenerationWorkflowTest {
 
             workflow.run(new WorkflowInput(UUID.randomUUID(), UUID.randomUUID(), 1, 2, 2));
 
-            assertEquals(List.of(Stage.PLAN, Stage.PLAN, Stage.TEST_AUTHORING, Stage.WORKSPACE_SETUP, Stage.BACKEND, Stage.FRONTEND,
+            assertEquals(List.of(Stage.PREFLIGHT, Stage.PLAN, Stage.PLAN, Stage.TEST_AUTHORING, Stage.WORKSPACE_SETUP, Stage.BACKEND, Stage.FRONTEND,
                     Stage.QUALITY, Stage.BACKEND, Stage.QUALITY), activities.executed);
             assertEquals(2, activities.planCalls.get(), "the transient plan error must retry once");
             assertTrue(activities.repairContextSeen);
@@ -77,6 +78,29 @@ class GenerationWorkflowTest {
         } finally {
             env.close();
         }
+    }
+
+    @Test
+    void notDeliverablePreflightStopsBeforePlanningAndMarksRunWithoutBuildFailure() {
+        TestWorkflowEnvironment env=TestWorkflowEnvironment.newInstance();
+        try {
+            RecordingActivities activities=new RecordingActivities();
+            activities.rejectPreflight=true;
+            Worker worker=env.newWorker(QUEUE);
+            worker.registerWorkflowImplementationTypes(GenerationWorkflowImpl.class);
+            worker.registerActivitiesImplementations(activities);
+            env.start();
+            GenerationWorkflow workflow=env.getWorkflowClient().newWorkflowStub(GenerationWorkflow.class,
+                    WorkflowOptions.newBuilder().setTaskQueue(QUEUE).setWorkflowId("test-not-deliverable").build());
+
+            workflow.run(new WorkflowInput(UUID.randomUUID(), UUID.randomUUID(), 1, 2, 1));
+
+            assertEquals(List.of(Stage.PREFLIGHT), activities.executed);
+            assertEquals(0, activities.planCalls.get());
+            assertEquals("NOT_DELIVERABLE", workflow.progress().status());
+            assertEquals(Stage.PREFLIGHT, activities.rejectedAt);
+            assertTrue(activities.failureSummary == null, "A capability rejection is not a generation failure.");
+        } finally { env.close(); }
     }
 
     @Test
@@ -194,7 +218,7 @@ class GenerationWorkflowTest {
             GenerationWorkflow workflow=env.getWorkflowClient().newWorkflowStub(GenerationWorkflow.class,
                     WorkflowOptions.newBuilder().setTaskQueue(QUEUE).setWorkflowId("test-frontend-repair").build());
             workflow.run(new WorkflowInput(UUID.randomUUID(), UUID.randomUUID(), 1, 2, 1));
-            assertEquals(List.of(Stage.PLAN, Stage.PLAN, Stage.TEST_AUTHORING, Stage.WORKSPACE_SETUP, Stage.BACKEND, Stage.FRONTEND,
+            assertEquals(List.of(Stage.PREFLIGHT, Stage.PLAN, Stage.PLAN, Stage.TEST_AUTHORING, Stage.WORKSPACE_SETUP, Stage.BACKEND, Stage.FRONTEND,
                     Stage.QUALITY, Stage.FRONTEND, Stage.QUALITY), activities.executed);
             assertEquals(List.of("1:FRONTEND:RUNNING", "1:FRONTEND:COMPLETED"), activities.repairs);
             assertEquals(List.of("1:REPAIR_REQUIRED", "2:ACCEPTED"), activities.decisions);
@@ -257,10 +281,12 @@ class GenerationWorkflowTest {
         boolean repairContextSeen;
         boolean frontendRepairContextSeen;
         boolean failFrontendRepair;
+        boolean rejectPreflight;
         String failureSummary;
         String repairCriterion;
         String qualityOwner="BACKEND";
         Stage failedAt;
+        Stage rejectedAt;
 
         @Override public void startRun(UUID runId) {
             if (failStartRun) throw ApplicationFailure.newNonRetryableFailure("run initialization failed", "RunStartFailure");
@@ -268,6 +294,8 @@ class GenerationWorkflowTest {
         @Override public void startStage(UUID runId, Stage stage, int attempt) {}
         @Override public StageResult executeStage(UUID runId, Stage stage, int attempt, StageResult repairContext) {
             executed.add(stage);
+            if (stage == Stage.PREFLIGHT && rejectPreflight)
+                return new StageResult(false, "Unsupported capability detected.", null, "unsupported", StageDisposition.NOT_DELIVERABLE);
             if (stage == Stage.FRONTEND && attempt > 1) {
                 frontendRepairContextSeen = repairContext != null;
                 if (repairContext != null) repairCriterion = repairContext.failedCriterion();
@@ -293,6 +321,7 @@ class GenerationWorkflowTest {
         @Override public void recordRepair(UUID runId, int repairNumber, String owner, String status, String failedCriterion, String failureSummary, String outcomeSummary) { repairs.add(repairNumber + ":" + owner + ":" + status); }
         @Override public void recordQualityDecision(UUID runId, int qualityAttempt, QualityDecisionResult decision) { decisions.add(qualityAttempt + ":" + decision.decision()); }
         @Override public void finishRun(UUID runId) {}
+        @Override public void markNotDeliverable(UUID runId, String safeSummary) { rejectedAt=Stage.PREFLIGHT; }
         @Override public void failRun(UUID runId, Stage stage, String safeSummary) { failedAt=stage; failureSummary=safeSummary; }
     }
 
@@ -323,6 +352,7 @@ class GenerationWorkflowTest {
         @Override public void recordRepair(UUID runId, int repairNumber, String owner, String status, String failedCriterion, String failureSummary, String outcomeSummary) {}
         @Override public void recordQualityDecision(UUID runId, int qualityAttempt, QualityDecisionResult decision) {}
         @Override public void finishRun(UUID runId) {}
+        @Override public void markNotDeliverable(UUID runId, String safeSummary) {}
         @Override public void failRun(UUID runId, Stage stage, String safeSummary) {}
     }
 

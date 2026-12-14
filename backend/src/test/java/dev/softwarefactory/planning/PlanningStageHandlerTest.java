@@ -75,7 +75,7 @@ class PlanningStageHandlerTest {
             StageResult result = handler.execute(runId, workspace, 1, null);
 
             assertFalse(result.passed());
-            assertTrue(result.summary().contains("1 blocking item"));
+            assertTrue(result.summary().contains("1 unsupported requirement"));
             assertTrue(Files.isRegularFile(workspace.resolve(".factory/plan.json")),
                     "the blocker report must survive the failed stage");
         }

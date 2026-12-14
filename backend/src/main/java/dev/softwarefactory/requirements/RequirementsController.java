@@ -44,7 +44,7 @@ public class RequirementsController {
   if(!"DRAFT".equals(raw.get("status")))throw new ResponseStatusException(HttpStatus.CONFLICT,"Confirmed requirements cannot be edited; create a new draft.");
   int version=((Number)raw.get("version")).intValue();if(update.version()!=version)throw new org.springframework.web.server.ResponseStatusException(HttpStatus.CONFLICT,"Draft changed; reload before editing.");
   if(update.draft()==null||!update.draft().isObject())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Draft must be a JSON object.");
-  ObjectNode merged=json.valueToTree((RequirementDraft)raw.get("draft"));merged.setAll((ObjectNode)update.draft());
+  ObjectNode merged=json.valueToTree((RequirementDraft)raw.get("draft"));ObjectNode editable=((ObjectNode)update.draft()).deepCopy();editable.remove("entities");merged.setAll(editable);
   RequirementDraft d;try{d=json.treeToValue(merged,RequirementDraft.class);}catch(Exception e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Draft fields are invalid.");}
   if(d.purpose()==null||d.purpose().isBlank())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"App purpose is required.");
   int changed=db.update("UPDATE requirement_session SET draft_json=?,version=version+1,updated_at=? WHERE id=? AND version=? AND status='DRAFT'",json.writeValueAsString(d),java.sql.Timestamp.from(Instant.now()),id.toString(),version);

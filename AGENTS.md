@@ -26,6 +26,8 @@ This repository contains the AI Software Factory: a Spring Boot and React applic
 
 Requirement gathering and confirmation → planning/API contract → tester writes tests → backend-dev → frontend-dev → tester runs checks → bounded repair loop → present results.
 
+E8 implements the pre-flight deliverability gate immediately after confirmation and before planning. Its authoritative specification is `docs/epics/E8-pre-flight-check/stories.md`. Every new or changed capability must have an evidence-backed catalog mapping and verification path before pre-flight may mark it ready. Extend the readiness regression suite when a genuine capability gap is found after a green decision; fix code defects with build or quality regressions without broadly rejecting that capability.
+
 The requirement-gatherer owns the conversation and draft requirements. The planner and implementation agents only receive a confirmed requirements version.
 
 Follow test-first sequencing: the tester derives tests from the validated plan and API contract before implementation agents start. Backend-dev and frontend-dev implement against those tests. The tester then runs the checks and reports evidence; only the tester/quality workflow decides acceptance.

@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "docs" / "agent-workflow.svg"
 
-WIDTH, HEIGHT = 1240, 1370
+WIDTH, HEIGHT = 1240, 1570
 
 
 def esc(value: str) -> str:
@@ -50,7 +50,7 @@ svg = [
     '<defs><marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#526581"/></marker></defs>',
     '<rect width="100%" height="100%" fill="#f5f7fb"/>',
     text(WIDTH // 2, 48, ["AI Software Factory — Agent Workflow"], size=26, weight="700"),
-    text(WIDTH // 2, 78, ["Per run: sequential stages · Across runs: max 2 generation activities by default · Quality failures return to the owning developer agent."], size=15, color="#526078"),
+    text(WIDTH // 2, 78, ["Verified E8 pre-flight gate · Sequential per run · Max 2 activities across runs · Quality failures loop to developers."], size=15, color="#526078"),
     # Requirement gathering and confirmation gate.
     box(390, 105, 460, 78, "User describes an app", "Initial brief"),
     box(390, 220, 460, 92, "Requirement-gatherer", "Chat · clarify · maintain requirements draft", "#e8f1ff", "#3973c6"),
@@ -63,25 +63,29 @@ svg = [
     # Clarification path.
     '<path d="M 475 540 L 300 540 L 300 266 L 390 266" fill="none" stroke="#bd8b16" stroke-width="2.5" marker-end="url(#arrow)"/>',
     text(290, 520, ["No: continue chat / edit"], size=13, weight="600", color="#8b6814", anchor="end"),
-    # Build workflow.
-    box(390, 650, 460, 76, "E2B · Planner", "Confirmed snapshot → implementation plan + API contract", "#eef8f1", "#43885b"),
-    box(390, 755, 460, 76, "E3A · tester · test-first", "Write tests from plan, API contract, acceptance criteria", "#f2edff", "#7554ad"),
-    box(390, 855, 460, 74, "E3B-S1 · workspace setup", "Versioned CRUD template · install test harnesses · preserve E3A tests", "#fff8e6", "#bd8b16"),
-    box(390, 950, 460, 80, "E3B · backend-dev", "Spring Boot API · shared contract · migrations", "#eaf6ef", "#43885b"),
-    box(390, 1050, 460, 80, "E3B · frontend-dev", "React screens · forms · API integration", "#eaf6ef", "#43885b"),
-    box(390, 1150, 460, 80, "E4 · tester · execute checks", "Build · tests · API integration · acceptance", "#f2edff", "#7554ad"),
+    # Planned deliverability gate, followed by the existing build workflow.
+    box(390, 650, 460, 86, "E8 · Pre-flight check", "Map each requirement to verified capability and setup", "#fff8e6", "#bd8b16"),
+    box(900, 647, 300, 92, "Not deliverable yet", "Explain blockers · stop before planning", "#fff1dc", "#c45b42"),
+    box(390, 775, 460, 76, "E2B · Planner", "Confirmed snapshot → implementation plan + API contract", "#eef8f1", "#43885b"),
+    box(390, 880, 460, 76, "E3A · tester · test-first", "Write tests from plan, API contract, acceptance criteria", "#f2edff", "#7554ad"),
+    box(390, 980, 460, 74, "E3B-S1 · workspace setup", "Versioned CRUD template · install test harnesses · preserve E3A tests", "#fff8e6", "#bd8b16"),
+    box(390, 1080, 460, 80, "E3B · backend-dev", "Spring Boot API · shared contract · migrations", "#eaf6ef", "#43885b"),
+    box(390, 1180, 460, 80, "E3B · frontend-dev", "React screens · forms · API integration", "#eaf6ef", "#43885b"),
+    box(390, 1280, 460, 80, "E4 · tester · execute checks", "Build · tests · API integration · acceptance", "#f2edff", "#7554ad"),
     arrow(620, 600, 620, 650, color="#43885b", label="Yes", label_x=650, label_y=628),
-    arrow(620, 726, 620, 755),
-    arrow(620, 831, 620, 855),
-    arrow(620, 929, 620, 950),
-    arrow(620, 1030, 620, 1050),
-    arrow(620, 1130, 620, 1150),
+    arrow(850, 693, 900, 693, color="#c45b42", label="Blocked", label_x=875, label_y=676),
+    arrow(620, 736, 620, 775, color="#43885b", label="Ready", label_x=665, label_y=762),
+    arrow(620, 851, 620, 880),
+    arrow(620, 956, 620, 980),
+    arrow(620, 1054, 620, 1080),
+    arrow(620, 1160, 620, 1180),
+    arrow(620, 1260, 620, 1280),
     # Feedback path from checks back to both developers (bounded retries).
-    '<path d="M 390 1190 L 80 1190 L 80 990 L 390 990" fill="none" stroke="#c45b42" stroke-width="2.5" marker-end="url(#arrow)"/>',
-    '<path d="M 850 1190 L 1160 1190 L 1160 1090 L 850 1090" fill="none" stroke="#c45b42" stroke-width="2.5" marker-end="url(#arrow)"/>',
-    text(80, 1167, ["Fail: repair backend"], size=13, weight="600", color="#a34430", anchor="start"),
-    text(1160, 1167, ["Fail: repair frontend"], size=13, weight="600", color="#a34430", anchor="end"),
-    text(620, 1300, ["Pass → package project and show results  ·  Repair limit reached → report failure"], size=14, weight="600", color="#526078"),
+    '<path d="M 390 1320 L 80 1320 L 80 1120 L 390 1120" fill="none" stroke="#c45b42" stroke-width="2.5" marker-end="url(#arrow)"/>',
+    '<path d="M 850 1320 L 1160 1320 L 1160 1220 L 850 1220" fill="none" stroke="#c45b42" stroke-width="2.5" marker-end="url(#arrow)"/>',
+    text(80, 1297, ["Fail: repair backend"], size=13, weight="600", color="#a34430", anchor="start"),
+    text(1160, 1297, ["Fail: repair frontend"], size=13, weight="600", color="#a34430", anchor="end"),
+    text(620, 1490, ["Pass → package project and show results  ·  Repair limit reached → report failure"], size=14, weight="600", color="#526078"),
     '</svg>',
 ]
 

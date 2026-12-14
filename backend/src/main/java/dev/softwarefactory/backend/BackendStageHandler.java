@@ -110,7 +110,7 @@ public class BackendStageHandler implements GenerationStageHandler {
             try {
                 List<BackendGeneration.GeneratedFile> normalizedFiles = generation.files().stream()
                         .filter(file -> !isAuthoredTestEcho(file, tests.sources()))
-                        .map(sourceNormalizer::normalize)
+                        .map(file -> sourceNormalizer.normalize(file, plan))
                         .toList();
                 if (!normalizedFiles.isEmpty()) {
                     sourceValidator.validateDelta(normalizedFiles);

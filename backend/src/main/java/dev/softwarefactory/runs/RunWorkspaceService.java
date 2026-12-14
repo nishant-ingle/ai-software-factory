@@ -50,4 +50,14 @@ public class RunWorkspaceService {
             throw new IllegalStateException("Could not prepare the workspace for run " + runId + ".", error);
         }
     }
+
+    /** Resolves the run path without creating the root or run directory. */
+    public Path workspacePathFor(UUID runId) {
+        Path root = configuredRoot.toAbsolutePath().normalize();
+        Path workspace = root.resolve(runId.toString()).normalize();
+        if (!root.equals(workspace.getParent()) || Files.isSymbolicLink(workspace)) {
+            throw new IllegalStateException("Run workspace must be a direct, non-symlink child of the configured workspace root.");
+        }
+        return workspace;
+    }
 }

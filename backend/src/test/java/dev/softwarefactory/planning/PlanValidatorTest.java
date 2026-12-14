@@ -29,6 +29,68 @@ class PlanValidatorTest {
     }
 
     @Test
+    void rejectsUnrequestedPagesForASingleConfirmedSearchScreen() {
+        RequirementDraft draft = new RequirementDraft("ManuPedia", "Self entertainment", List.of("Viewer"),
+                List.of(new RequirementDraft.Entity("CatBreed", List.of(
+                        new RequirementDraft.Field("name", "string"),
+                        new RequirementDraft.Field("photo", "string")))),
+                List.of("Search cat breeds by traits", "Display the three best matches with details and photos"),
+                List.of("Single search screen"), "None", List.of(), List.of(), List.of());
+
+        PlanningException error = assertThrows(PlanningException.class,
+                () -> validator.validate(draft, PlanningFixtures.plan(draft)));
+
+        assertTrue(error.getMessage().contains("specify one search screen"));
+    }
+
+    @Test
+    void mapsTheOnlyEntityToItsSoleConfirmedSearchPage() {
+        RequirementDraft draft = new RequirementDraft("ManuPedia", "Self entertainment", List.of("Viewer"),
+                List.of(new RequirementDraft.Entity("CatBreed", List.of(
+                        new RequirementDraft.Field("name", "string"),
+                        new RequirementDraft.Field("photo", "string")))),
+                List.of("Search cat breeds by traits", "Display the three best matches with details and photos"),
+                List.of("Single search screen"), "None", List.of(), List.of(), List.of());
+        ImplementationPlan base = PlanningFixtures.plan(draft);
+        List<AcceptanceCriterion> criteria = new java.util.ArrayList<>(base.acceptanceCriteria());
+        criteria.add(new AcceptanceCriterion("AC-SCREEN-1", "The single search screen shows ranked results.",
+                List.of("screen:Single search screen")));
+        Page searchPage = new Page("Search screen", "Search for cat breeds by their described traits.",
+                List.of("screen:Single search screen"), List.of("AC-SCREEN-1"));
+        ImplementationPlan unlinked = new ImplementationPlan(base.schemaVersion(), base.appName(), base.purpose(),
+                base.sourceRequirementIds(), base.entities(), base.apiOperations(), List.of(searchPage), criteria,
+                base.assumptions(), base.unsupportedRequirements(), base.blockers(), base.dependencies());
+
+        ImplementationPlan completed = validator.completeSafeTraceabilityGaps(draft, unlinked);
+
+        assertTrue(completed.pages().getFirst().sourceRequirementIds().contains("entity:CatBreed"));
+        assertEquals(completed, validator.validate(draft, completed));
+    }
+
+    @Test
+    void mapsTheOnlyEntityToItsSoleConfirmedSelectorPage() {
+        RequirementDraft draft = new RequirementDraft("Critter Parade", "A playful figure selector", List.of("Viewer"),
+                List.of(new RequirementDraft.Entity("SupportedFigure", List.of(
+                        new RequirementDraft.Field("name", "string")))),
+                List.of("Choose a supported figure", "Clear the selected figure"),
+                List.of("Single Figure Selector screen"), "None", List.of(), List.of(), List.of());
+        ImplementationPlan base = PlanningFixtures.plan(draft);
+        List<AcceptanceCriterion> criteria = new java.util.ArrayList<>(base.acceptanceCriteria());
+        criteria.add(new AcceptanceCriterion("AC-SELECTOR-SCREEN", "The selector shows supported figures.",
+                List.of("screen:Single Figure Selector screen")));
+        Page selector = new Page("Figure Selector", "Choose one supported figure.",
+                List.of("screen:Single Figure Selector screen"), List.of("AC-SELECTOR-SCREEN"));
+        ImplementationPlan unlinked = new ImplementationPlan(base.schemaVersion(), base.appName(), base.purpose(),
+                base.sourceRequirementIds(), base.entities(), base.apiOperations(), List.of(selector), criteria,
+                base.assumptions(), base.unsupportedRequirements(), base.blockers(), base.dependencies());
+
+        ImplementationPlan completed = validator.completeSafeTraceabilityGaps(draft, unlinked);
+
+        assertTrue(completed.pages().getFirst().sourceRequirementIds().contains("entity:SupportedFigure"));
+        assertEquals(completed, validator.validate(draft, completed));
+    }
+
+    @Test
     void replacesKnownSourceRequirementUsedAsAcceptanceCriterionId() {
         RequirementDraft draft = PlanningFixtures.requirements();
         ImplementationPlan valid = PlanningFixtures.plan(draft);
@@ -60,7 +122,7 @@ class PlanValidatorTest {
 
         PlanningException error = assertThrows(PlanningException.class, () -> validator.validate(draft, noEntities));
 
-        assertTrue(error.getMessage().contains("at least one confirmed entity"));
+        assertTrue(error.getMessage().contains("must include every confirmed entity"));
         assertFalse(error.retryable());
     }
 
@@ -368,7 +430,7 @@ class PlanValidatorTest {
     @Test
     void doesNotTreatNegativeAuthenticationTextAsAnAuthenticationRequirement() {
         for (String authentication : List.of("No login required", "No authentication required",
-                "Login is not required", "Sign-in not needed", "None required as it’s for a single user.")) {
+                "Login is not required", "Sign-in not needed", "Not required.", "None required as it’s for a single user.")) {
             RequirementDraft baseDraft = PlanningFixtures.requirements();
             RequirementDraft draft = new RequirementDraft(baseDraft.appName(), baseDraft.purpose(), baseDraft.users(),
                     baseDraft.entities(), baseDraft.features(), baseDraft.screens(), authentication,

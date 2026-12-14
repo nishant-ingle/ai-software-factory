@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.zaxxer.hikari.HikariDataSource;
 import dev.softwarefactory.runs.RunContracts.Stage;
 import dev.softwarefactory.runs.RunContracts.StageResult;
+import dev.softwarefactory.runs.RunContracts.StageDisposition;
 import dev.softwarefactory.runs.RunContracts.QualityDecision;
 import dev.softwarefactory.runs.RunContracts.QualityDecisionResult;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -26,6 +27,39 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
 class GenerationActivitiesImplTest {
     @TempDir Path temporaryDirectory;
+
+    @Test
+    void rejectedPreflightDoesNotCreateWorkspaceOrQualityReport() {
+        try (HikariDataSource dataSource = database()) {
+            new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(dataSource);
+            JdbcTemplate db = new JdbcTemplate(dataSource);
+            UUID runId = seedQueuedRun(db, UUID.randomUUID());
+            RunWorkspaceService workspaces = new RunWorkspaceService(temporaryDirectory.resolve("preflight-projects").toString());
+            GenerationStageHandler preflight = new GenerationStageHandler() {
+                @Override public Stage stage() { return Stage.PREFLIGHT; }
+                @Override public StageResult execute(UUID actualRunId, Path workspace, int attempt, StageResult repairContext) {
+                    assertEquals(runId, actualRunId);
+                    assertEquals(temporaryDirectory.resolve("preflight-projects").resolve(runId.toString()), workspace);
+                    assertFalse(Files.exists(workspace));
+                    return new StageResult(false, "Unsupported capability detected.", null, "unsupported",
+                            StageDisposition.NOT_DELIVERABLE);
+                }
+            };
+            GenerationActivitiesImpl activities = new GenerationActivitiesImpl(db, workspaces, List.of(preflight));
+
+            activities.startRun(runId);
+            activities.startStage(runId, Stage.PREFLIGHT, 1);
+            StageResult result = activities.executeStage(runId, Stage.PREFLIGHT, 1, null);
+            activities.finishStage(runId, Stage.PREFLIGHT, 1, result);
+            activities.markNotDeliverable(runId, result.summary());
+
+            assertEquals("BLOCKED", db.queryForObject("SELECT status FROM generation_stage WHERE run_id=? AND stage='PREFLIGHT' AND attempt=1", String.class, runId.toString()));
+            assertEquals("NOT_DELIVERABLE", db.queryForObject("SELECT status FROM generation_run WHERE id=?", String.class, runId.toString()));
+            assertEquals("PREFLIGHT", db.queryForObject("SELECT current_stage FROM generation_run WHERE id=?", String.class, runId.toString()));
+            assertFalse(Files.exists(workspaces.workspacePathFor(runId)));
+            assertTrue(workspaces.existingWorkspaceFor(runId).isEmpty());
+        }
+    }
 
     @Test
     void dispatchesOnlyTheRunWorkspaceAndPersistsRedactedStageFailure() throws Exception {

@@ -23,6 +23,7 @@ Use links relative to the journey file for source files and artifacts. Keep the 
 | Epic | Outcome | Prerequisites |
 |---|---|---|
 | [E1 — Requirement conversation](E1-requirement-conversation/stories.md) | Gather, review, and explicitly confirm app requirements | None |
+| [E8 — Pre-flight check](E8-pre-flight-check/stories.md) | Check complete app deliverability against verified generator capabilities and the current environment before planning or code generation | E1, E2A, E2B, E3B, E4, E5 |
 | [E2A — Factory orchestration](E2A-factory-orchestration/stories.md) | Run and observe a durable generation workflow | E1 |
 | [E2B — Planning](E2B-planning/stories.md) | Turn confirmed requirements into a validated plan and API contract | E2A-S1 |
 | [E3A — Test authoring](E3A-test-authoring/stories.md) | Write acceptance tests from the validated plan and API contract before implementation | E2B-S1 |
@@ -32,8 +33,10 @@ Use links relative to the journey file for source files and artifacts. Keep the 
 | [E6 — Factory integration tests](E6-integration-tests/stories.md) | Verify real browser journeys across requirements, revisions, Temporal runs, quality results, and project downloads | E1–E5 |
 | [E7 — Factory reset controls](E7-factory-reset-controls/stories.md) | Let a user clear the saved factory session and run pointer from this browser | E5-S1 |
 
-## MVP delivery order
+## Delivery order, including the E8 gate
 
-Complete E1 as a vertical slice first. The factory must not start planning or generation from a draft; only the explicit confirmation action creates the immutable requirements snapshot consumed by later stages. E2A orchestrates the run; E2B validates the plan and API contract; E3A writes tests before E3B prepares the run workspace and its test harnesses, then backend-dev and frontend-dev implement the plan. E4 runs those tests and forms a bounded feedback loop: failures return to the owning E3B agent, followed by rechecks until required criteria pass or the repair limit is reached. Across runs, the default worker capacity is two concurrent generation activities; excess runs queue.
+Complete E1 as a vertical slice first. Only the explicit confirmation action creates the immutable requirements snapshot consumed by later stages. The implemented E8 `PREFLIGHT` gate assesses that complete snapshot before planning and blocks the workflow unless the app has an evidence-backed implementation and verification path with the current capabilities and environment. Known unsupported capabilities are reported directly; other requests must pass a validated candidate plan and traceability checks. A blocked request does not create its generated-project workspace.
 
-E6 runs the factory as a user would: Playwright drives the UI while the real API, Temporal service, and configured model execute the workflow. It verifies requirements persistence and the multi-revision handoff after E1–E5 are available.
+At runtime, E2A orchestrates the run and E8 checks deliverability before E2B validates and materializes the plan and API contract. E3A writes tests before E3B prepares the run workspace and its test harnesses, then backend-dev and frontend-dev implement the plan. E4 runs those tests and forms a bounded feedback loop: failures return to the owning E3B agent, followed by rechecks until required criteria pass or the repair limit is reached. Across runs, the default worker capacity is two concurrent generation activities; excess runs queue.
+
+E6 runs the factory as a user would: Playwright drives the UI while the real API, Temporal service, and configured model execute the workflow. It verifies requirements persistence and the multi-revision handoff after E1–E5 are available. E8's browser matrix also exercises simple and complex supported requests through generated-app quality checks and browser interactions, and verifies that a very complex unsupported request is stopped before project setup.

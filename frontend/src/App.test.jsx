@@ -7,7 +7,7 @@ const draft = {appName:'Reading tracker',purpose:'Track books I have read',users
 const payload = (messages=['What should the library track?'], overrides={}) => ({session:{id:'session-1',status:'DRAFT',version:1,draft,...overrides},messages:messages.map((content,i)=>({id:String(i),role:i%2?'user':'assistant',content}))});
 const readyPayload=(status='DRAFT')=>payload(['Everything captured.'],{status,draft:{...draft,openQuestions:[]}});
 const runPayload={run:{id:'run-123',session_id:'session-1',version:1,status:'QUEUED'},stages:[],repairs:[],qualityDecisions:[],qualityChecks:[],qualityReport:{}};
-const runDetails=(status='RUNNING',current_stage='BACKEND',checks=[],qualityReport={})=>({...runPayload,artifact:{available:true,fileCount:8,downloadUrl:'/api/runs/run-123/project.zip',status},run:{...runPayload.run,status,current_stage,error_summary:status==='FAILED'?'Frontend compilation failed because a required module is missing.':null,updated_at:'2026-12-13T10:00:00Z'},stages:[{stage:'PLAN',attempt:1,status:'COMPLETED'},{stage:'TEST_AUTHORING',attempt:1,status:'COMPLETED'},{stage:'WORKSPACE_SETUP',attempt:1,status:'COMPLETED'},{stage:'BACKEND',attempt:1,status:current_stage==='BACKEND'?'RUNNING':'COMPLETED'},{stage:'FRONTEND',attempt:1,status:current_stage==='FRONTEND'?(status==='FAILED'?'FAILED':'RUNNING'):'PENDING'},{stage:'QUALITY',attempt:1,status:'PENDING'}],qualityChecks:checks,qualityReport});
+const runDetails=(status='RUNNING',current_stage='BACKEND',checks=[],qualityReport={})=>({...runPayload,artifact:{available:true,fileCount:8,downloadUrl:'/api/runs/run-123/project.zip',status},preflightReport:{decision:'READY',summary:'Pre-flight passed.',blockers:[],findings:[]},run:{...runPayload.run,status,current_stage,error_summary:status==='FAILED'?'Frontend compilation failed because a required module is missing.':null,updated_at:'2026-12-13T10:00:00Z'},stages:[{stage:'PREFLIGHT',attempt:1,status:'COMPLETED'},{stage:'PLAN',attempt:1,status:'COMPLETED'},{stage:'TEST_AUTHORING',attempt:1,status:'COMPLETED'},{stage:'WORKSPACE_SETUP',attempt:1,status:'COMPLETED'},{stage:'BACKEND',attempt:1,status:current_stage==='BACKEND'?'RUNNING':'COMPLETED'},{stage:'FRONTEND',attempt:1,status:current_stage==='FRONTEND'?(status==='FAILED'?'FAILED':'RUNNING'):'PENDING'},{stage:'QUALITY',attempt:1,status:'PENDING'}],qualityChecks:checks,qualityReport});
 const response = (body, ok=true) => ({ok,json:async()=>body});
 
 beforeEach(()=>{localStorage.clear();global.fetch=vi.fn();});
@@ -209,7 +209,7 @@ describe('generation run progress and quality results',()=>{
     setup();await route(response(runDetails('RUNNING','BACKEND')));render(<App/>);
     expect(await screen.findByRole('region',{name:'Generation run'})).toHaveTextContent('Currently working on Build backend.');
     const stages=screen.getByRole('list',{name:'Generation stages'});
-    expect([...stages.querySelectorAll('li b')].map(node=>node.textContent)).toEqual(['Plan','Author tests','Set up workspace','Build backend','Build frontend','Run quality checks']);
+    expect([...stages.querySelectorAll('li b')].map(node=>node.textContent)).toEqual(['Pre-flight check','Plan','Author tests','Set up workspace','Build backend','Build frontend','Run quality checks']);
     expect(stages).toHaveTextContent('RUNNING');
     expect(screen.getByText('Quality results will appear when the quality stage runs.')).toBeInTheDocument();
   });
@@ -234,6 +234,18 @@ describe('generation run progress and quality results',()=>{
     expect(screen.getByRole('link',{name:'Download generated project (.zip)'})).toHaveAttribute('href','/api/runs/run-123/project.zip');
     await userEvent.setup().click(screen.getByText('frontend',{selector:'b'}));
     expect(screen.getByText('Cannot resolve module x')).toBeInTheDocument();
+  });
+
+  it('explains a pre-flight rejection and hides generated-project handoff',async()=>{
+    setup();
+    const blocked={...runPayload,artifact:{available:false,fileCount:0,downloadUrl:'/api/runs/run-123/project.zip',status:'NOT_DELIVERABLE'},preflightReport:{decision:'NOT_DELIVERABLE',summary:'Sorry, this app is not deliverable with the current setup yet.',blockers:['Stripe payments are unsupported.','Native mobile applications are unsupported.'],findings:[{requirementId:'feature:Payments',requirement:'Stripe payments',status:'UNSUPPORTED',explanation:'Payment processing is not implemented.'}]},run:{...runPayload.run,status:'NOT_DELIVERABLE',current_stage:'PREFLIGHT',error_summary:'Pre-flight found unsupported requirements.'},stages:[{stage:'PREFLIGHT',attempt:1,status:'BLOCKED'}]};
+    await route(response(blocked));render(<App/>);
+    expect(await screen.findByText('Sorry, we can’t build this app with the current setup yet.')).toBeInTheDocument();
+    expect(screen.getByRole('region',{name:'Pre-flight report'})).toHaveTextContent('Stripe payments are unsupported.');
+    expect(screen.getByRole('list',{name:'Generation stages'})).toHaveTextContent('BLOCKED');
+    expect(screen.queryByRole('region',{name:'Quality report'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('region',{name:'Generated project handoff'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('link',{name:'Download generated project (.zip)'})).not.toBeInTheDocument();
   });
 
   it('shows loading and recovers from run API errors with a manual refresh',async()=>{

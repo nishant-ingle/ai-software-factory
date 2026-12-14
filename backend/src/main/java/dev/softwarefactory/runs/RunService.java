@@ -1,6 +1,7 @@
 package dev.softwarefactory.runs;
 
 import dev.softwarefactory.runs.RunContracts.WorkflowInput;
+import dev.softwarefactory.preflight.PreflightStore;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
@@ -23,6 +24,7 @@ public class RunService {
     private final GenerationWorkflowStarter starter;
     private final RunWorkspaceService workspaces;
     private final ObjectMapper json;
+    private final PreflightStore preflights;
     private final int activityMaxAttempts, maxRepairs;
 
     public RunService(JdbcTemplate db, RunWriteService writes, GenerationWorkflowStarter starter,
@@ -36,6 +38,7 @@ public class RunService {
             @Value("${factory.temporal.activity-max-attempts:2}") int activityMaxAttempts,
             @Value("${factory.temporal.max-repairs:2}") int maxRepairs) {
         this.db=db; this.writes=writes; this.starter=starter; this.workspaces=workspaces; this.json=json;
+        this.preflights = new PreflightStore(db, json);
         this.activityMaxAttempts=activityMaxAttempts; this.maxRepairs=maxRepairs;
     }
 
@@ -61,7 +64,7 @@ public class RunService {
             runId = UUID.fromString((String) existing.get(0).get("id")); workflowId = (String) existing.get(0).get("workflow_id");
         }
         String status = String.valueOf(existing.get(0).get("status"));
-        if (!"COMPLETED".equals(status) && !"FAILED".equals(status)) {
+        if (!terminal(status)) {
             try {
                 starter.start(workflowId, new WorkflowInput(runId, sessionId, version, activityMaxAttempts, maxRepairs));
             } catch (RuntimeException error) {
@@ -82,11 +85,11 @@ public class RunService {
     public Map<String,Object> get(UUID id) {
         List<Map<String,Object>> rows = db.queryForList("SELECT id AS \"id\",session_id AS \"session_id\",version AS \"version\",workflow_id AS \"workflow_id\",status AS \"status\",current_stage AS \"current_stage\",error_summary AS \"error_summary\",created_at AS \"created_at\",updated_at AS \"updated_at\" FROM generation_run WHERE id=?", id.toString());
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Generation run not found.");
-        List<Map<String,Object>> stages = db.queryForList("SELECT stage AS \"stage\",attempt AS \"attempt\",status AS \"status\",started_at AS \"started_at\",completed_at AS \"completed_at\",error_summary AS \"error_summary\" FROM generation_stage WHERE run_id=? ORDER BY CASE stage WHEN 'PLAN' THEN 1 WHEN 'TEST_AUTHORING' THEN 2 WHEN 'WORKSPACE_SETUP' THEN 3 WHEN 'BACKEND' THEN 4 WHEN 'FRONTEND' THEN 5 WHEN 'QUALITY' THEN 6 END,attempt", id.toString());
+        List<Map<String,Object>> stages = db.queryForList("SELECT stage AS \"stage\",attempt AS \"attempt\",status AS \"status\",started_at AS \"started_at\",completed_at AS \"completed_at\",error_summary AS \"error_summary\" FROM generation_stage WHERE run_id=? ORDER BY CASE stage WHEN 'PREFLIGHT' THEN 0 WHEN 'PLAN' THEN 1 WHEN 'TEST_AUTHORING' THEN 2 WHEN 'WORKSPACE_SETUP' THEN 3 WHEN 'BACKEND' THEN 4 WHEN 'FRONTEND' THEN 5 WHEN 'QUALITY' THEN 6 END,attempt", id.toString());
         List<Map<String,Object>> repairs = db.queryForList("SELECT repair_number AS \"repairNumber\",owner AS \"owner\",status AS \"status\",failed_criterion AS \"failedCriterion\",failure_summary AS \"failureSummary\",outcome_summary AS \"outcomeSummary\",started_at AS \"startedAt\",completed_at AS \"completedAt\" FROM generation_repair WHERE run_id=? ORDER BY repair_number", id.toString());
         List<Map<String,Object>> decisions = db.queryForList("SELECT quality_attempt AS \"qualityAttempt\",decision AS \"decision\",owner AS \"owner\",reason AS \"reason\",evaluated_at AS \"evaluatedAt\" FROM generation_quality_decision WHERE run_id=? ORDER BY quality_attempt", id.toString());
         return Map.of("run", rows.get(0), "stages", stages, "repairs", repairs, "qualityDecisions", decisions,
-                "qualityChecks", qualityChecks(id), "qualityReport", qualityReport(id));
+                "qualityChecks", qualityChecks(id), "qualityReport", qualityReport(id), "preflightReport", preflights.report(id));
     }
 
     private List<Map<String,Object>> qualityChecks(UUID id) {
@@ -109,5 +112,9 @@ public class RunService {
             if (!report.startsWith(root) || Files.isSymbolicLink(root.resolve(".factory")) || Files.isSymbolicLink(report) || !Files.isRegularFile(report)) return Map.of();
             return json.readValue(report.toFile(), new TypeReference<>() {});
         } catch (Exception ignored) { return Map.of(); }
+    }
+
+    private boolean terminal(String status) {
+        return "COMPLETED".equals(status) || "FAILED".equals(status) || "NOT_DELIVERABLE".equals(status);
     }
 }

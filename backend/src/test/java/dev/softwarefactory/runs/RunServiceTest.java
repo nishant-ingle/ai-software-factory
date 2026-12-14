@@ -36,7 +36,7 @@ class RunServiceTest {
             Map<?, ?> firstRun = (Map<?, ?>) first.get("run");
             assertEquals("QUEUED", firstRun.get("status"));
             assertEquals("Temporal is unavailable; this run remains queued and will be retried.", firstRun.get("error_summary"));
-            assertEquals(6, ((java.util.List<?>) first.get("stages")).size());
+            assertEquals(7, ((java.util.List<?>) first.get("stages")).size());
             assertEquals(java.util.List.of(), first.get("qualityChecks"), "not-yet-written evidence must not appear as passed checks");
             UUID runId = UUID.fromString((String) firstRun.get("id"));
             assertEquals(java.util.Optional.empty(), workspaceService.existingWorkspaceFor(runId),
@@ -46,7 +46,7 @@ class RunServiceTest {
             Files.writeString(evidence, "[{\"name\":\"backend\",\"status\":\"FAIL\",\"stage\":\"QUALITY\",\"command\":\"mvn -B test\",\"log\":\"failure\"}]");
             java.util.List<?> attached = (java.util.List<?>) unavailable.get(UUID.fromString((String) firstRun.get("id"))).get("qualityChecks");
             assertEquals("FAIL", ((Map<?, ?>) attached.get(0)).get("status"));
-            Path finalReport = workspaceService.workspaceFor(UUID.fromString((String) firstRun.get("id"))).resolve(QualityReportService.REPORT);
+            Path finalReport = workspaceService.workspaceFor(UUID.fromString((String) firstRun.get("id"))).resolve(".factory/quality-report.json");
             Files.createDirectories(finalReport.getParent());
             Files.writeString(finalReport, "{\"status\":\"FAILED\",\"summary\":\"One failed check\",\"checks\":[],\"unresolvedFailures\":[]}");
             Map<?, ?> exposedReport = (Map<?, ?>) unavailable.get(UUID.fromString((String) firstRun.get("id"))).get("qualityReport");

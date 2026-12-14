@@ -40,9 +40,9 @@ After all E1 stories are implemented and their acceptance criteria pass, create 
 
 **Story:** As a user, I can review and correct the consolidated requirements before submission.
 
-**Prerequisites:** E1-S2. **Features:** Editable draft fields; return to chat for clarification; validate required information; show unresolved items. **Steps:** Define editable fields and validation → add draft update endpoint → connect inline/form edits → synchronize edits back into the session draft.
+**Prerequisites:** E1-S2. **Features:** Editable user-stated requirements; return to chat for clarification; validate required information; show unresolved items; infer the data model from the conversation. **Steps:** Define editable user requirement fields and validation → add draft update endpoint → connect inline/form edits → preserve the gatherer's inferred data model when user-editable draft fields are saved.
 
-**Acceptance criteria:** User edits persist; editing a field does not erase unrelated fields; unresolved questions remain visible; user can continue chat after editing; the draft can be reviewed even if optional details remain unknown.
+**Acceptance criteria:** User edits to app name, purpose, users, features, screens, authentication, constraints, assumptions, and open questions persist; editing a field does not erase unrelated fields or the inferred data model; entity and field definitions are not editable UI/API inputs; the gatherer infers them from the conversation and the review shows them as a read-only inferred data model; unresolved questions remain visible; user can continue chat after editing; the draft can be reviewed even if optional details remain unknown.
 
 **Unit/integration tests:** Field-level validation; partial update preservation; concurrent/stale draft version rejection or safe conflict response; persistence of edits.
 

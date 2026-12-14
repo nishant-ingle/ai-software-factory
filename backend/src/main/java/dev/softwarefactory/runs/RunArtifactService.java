@@ -188,5 +188,5 @@ public class RunArtifactService {
     }
 
     private String markdown(String value) { return value.replace("|", "\\|").replace("\n", " "); }
-    private boolean terminal(String status) { return "COMPLETED".equals(status) || "FAILED".equals(status); }
+    private boolean terminal(String status) { return "COMPLETED".equals(status) || "FAILED".equals(status) || "NOT_DELIVERABLE".equals(status); }
 }

@@ -2,6 +2,7 @@ package dev.softwarefactory.runs;
 
 import dev.softwarefactory.runs.RunContracts.Stage;
 import dev.softwarefactory.runs.RunContracts.StageResult;
+import dev.softwarefactory.runs.RunContracts.StageDisposition;
 import dev.softwarefactory.runs.RunContracts.WorkflowInput;
 import dev.softwarefactory.runs.RunContracts.QualityDecision;
 import dev.softwarefactory.runs.RunContracts.QualityDecisionResult;
@@ -15,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class GenerationWorkflowImpl implements GenerationWorkflow {
+    private static final org.slf4j.Logger LOG = Workflow.getLogger(GenerationWorkflowImpl.class);
     private GenerationActivities activities;
     private final List<Stage> completed = new ArrayList<>();
     private final QualityDecisionEvaluator qualityDecisions = new QualityDecisionEvaluator();
@@ -34,6 +36,15 @@ public class GenerationWorkflowImpl implements GenerationWorkflow {
         status = "RUNNING";
         try {
             activities.startRun(runId);
+            int preflightVersion = Workflow.getVersion("e8-preflight-gate", Workflow.DEFAULT_VERSION, 1);
+            if (preflightVersion == 1) {
+                StageResult preflight = execute(Stage.PREFLIGHT, 1);
+                if (preflight.disposition() == StageDisposition.NOT_DELIVERABLE) {
+                    status = "NOT_DELIVERABLE";
+                    activities.markNotDeliverable(runId, safe(preflight.summary()));
+                    return;
+                }
+            }
             for (Stage stage : List.of(Stage.PLAN, Stage.TEST_AUTHORING, Stage.BACKEND, Stage.FRONTEND)) {
                 if (stage == Stage.BACKEND) {
                     int workspaceSetupVersion = Workflow.getVersion("e3b-workspace-setup", Workflow.DEFAULT_VERSION, 1);
@@ -68,8 +79,11 @@ public class GenerationWorkflowImpl implements GenerationWorkflow {
             }
         } catch (RuntimeException error) {
             status = "FAILED";
+            String failureSummary = error instanceof ActivityFailure activityFailure
+                    ? activityFailureSummary(activityFailure) : safe(error.getMessage());
+            LOG.warn("Generation run {} failed at {}: {}", runId, currentStage, oneLine(failureSummary));
             activities.failRun(runId, currentStage,
-                    error instanceof ActivityFailure activityFailure ? activityFailureSummary(activityFailure) : safe(error.getMessage()));
+                    failureSummary);
             throw error;
         }
     }
@@ -89,7 +103,8 @@ public class GenerationWorkflowImpl implements GenerationWorkflow {
             throw error;
         }
         activities.finishStage(runId, stage, attempt, result);
-        if (!result.passed() && stage != Stage.QUALITY) {
+        if (!result.passed() && stage != Stage.QUALITY
+                && !(stage == Stage.PREFLIGHT && result.disposition() == StageDisposition.NOT_DELIVERABLE)) {
             throw ApplicationFailure.newNonRetryableFailure(safe(result.summary()), "GenerationStageFailure");
         }
         if (result.passed() && !completed.contains(stage)) completed.add(stage);
@@ -113,6 +128,11 @@ public class GenerationWorkflowImpl implements GenerationWorkflow {
         if (value == null || value.isBlank()) return "Workflow stage failed. Check worker logs for details.";
         String sanitized = value.replaceAll("(?i)(api[_ -]?key|token|password)\\s*[:=]\\s*[^ ,;]+", "$1=[redacted]");
         return sanitized.substring(0, Math.min(800, sanitized.length()));
+    }
+
+    private String oneLine(String value) {
+        String normalized = value == null ? "Workflow stage failed." : value.replaceAll("\\s+", " ").trim();
+        return normalized.substring(0, Math.min(320, normalized.length()));
     }
 
     @Override

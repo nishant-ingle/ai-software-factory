@@ -86,12 +86,19 @@ public class PlanValidator {
         require(planSources.equals(expectedSources), missingOrExtra("sourceRequirementIds", expectedSources, planSources));
 
         List<PlannedEntity> plannedEntities = requiredList(plan.entities(), "entities");
-        require(!plannedEntities.isEmpty(), "A supported CRUD application must include every confirmed entity and at least one confirmed entity.");
+        boolean inferEntity = draft.entities().isEmpty();
+        require(!plannedEntities.isEmpty(), inferEntity
+                ? "A supported CRUD application needs at least one entity inferred from the confirmed purpose, features, or screens."
+                : "A supported CRUD application must include every confirmed entity.");
         Map<String, PlannedEntity> entityByName = new HashMap<>();
         for (PlannedEntity entity : plannedEntities) {
             require(entity != null && nonblank(entity.name()), "Every planned entity must have a name.");
             require(entityByName.putIfAbsent(canonical(entity.name()), entity) == null,
                     "Plan contains duplicate entity '" + entity.name() + "'.");
+            if (inferEntity) {
+                validateInferredEntity(entity, expectedSources);
+                continue;
+            }
             RequirementDraft.Entity confirmedEntity = draft.entities().stream()
                     .filter(confirmed -> canonical(confirmed.name()).equals(canonical(entity.name())))
                     .findFirst().orElse(null);
@@ -103,9 +110,11 @@ public class PlanValidator {
                     "Planned entity '" + entity.name() + "' is missing its confirmed entity source reference.");
             validateFields(draft, entity, expectedSources);
         }
-        require(entityByName.size() == draft.entities().size(), "Plan must include every confirmed entity and must not add entities.");
-        for (RequirementDraft.Entity entity : draft.entities()) {
-            require(entityByName.containsKey(canonical(entity.name())), "Plan is missing confirmed entity '" + entity.name() + "'.");
+        if (!inferEntity) {
+            require(entityByName.size() == draft.entities().size(), "Plan must include every confirmed entity and must not add entities.");
+            for (RequirementDraft.Entity entity : draft.entities()) {
+                require(entityByName.containsKey(canonical(entity.name())), "Plan is missing confirmed entity '" + entity.name() + "'.");
+            }
         }
 
         List<AcceptanceCriterion> criteria = requiredList(plan.acceptanceCriteria(), "acceptanceCriteria");
@@ -133,8 +142,10 @@ public class PlanValidator {
             require(nonblank(operation.entity()), "API operation '" + operation.operation() + "' must name its entity.");
             require(entityByName.containsKey(canonical(operation.entity())),
                     "API operation '" + operation.operation() + "' references unconfirmed entity '" + operation.entity() + "'.");
-            require(draft.entities().stream().anyMatch(entity -> entity.name().equals(operation.entity())),
-                    "API operation '" + operation.operation() + "' must preserve the exact confirmed entity name.");
+            if (!inferEntity) {
+                require(draft.entities().stream().anyMatch(entity -> entity.name().equals(operation.entity())),
+                        "API operation '" + operation.operation() + "' must preserve the exact confirmed entity name.");
+            }
             validateRefs(operation.sourceRequirementIds(), expectedSources, "API operation '" + operation.operation() + "'");
             require(!operation.sourceRequirementIds().isEmpty(), "API operation '" + operation.operation() + "' must trace to a confirmed requirement.");
             validateCriterionRefs(operation.acceptanceCriterionIds(), criterionById.keySet(), "API operation '" + operation.operation() + "'");
@@ -147,6 +158,9 @@ public class PlanValidator {
         }
 
         List<Page> pages = requiredList(plan.pages(), "pages");
+        if (hasSingleConfirmedSearchScreen(draft)) {
+            require(pages.size() == 1, "The confirmed requirements specify one search screen. Keep search results and their details on that page; do not add unconfirmed detail or management pages.");
+        }
         Set<String> pageRefs = new HashSet<>();
         for (Page page : pages) {
             require(page != null && nonblank(page.name()) && nonblank(page.description()), "Every planned page needs a name and description.");
@@ -311,12 +325,19 @@ public class PlanValidator {
                 boolean unambiguousCrudPage = draft.entities().size() == 1
                         && isEntityCrudPage(page.name() + " " + page.description());
                 boolean solePage = singleCrudEntity && draft.screens().isEmpty() && pages.size() == 1;
+                boolean soleConfirmedSearchPage = hasSingleConfirmedSearchScreen(draft)
+                        && draft.entities().size() == 1 && entities.size() == 1 && pages.size() == 1;
+                boolean soleConfirmedSelectorPage = draft.screens().size() == 1 && draft.entities().size() == 1
+                        && entities.size() == 1 && pages.size() == 1
+                        && Pattern.compile("(?i)\\b(select|selection|selector|choose|choice|pick)\\b")
+                                .matcher(page.name() + " " + page.description() + " " + draft.screens().getFirst()).find();
                 // Generic labels like "List" or "Details" still identify the sole
                 // entity's CRUD pages, while unrelated pages such as Home remain unlinked
                 // when the user explicitly confirmed a screen list. If no screens were
                 // confirmed, every page in this single-entity CRUD plan is part of that
                 // entity's requested workflow, even when the planner gives it a generic name.
-                if (!sharesEntityFeature && !namesEntity && !unambiguousCrudPage && !solePage
+                if (!sharesEntityFeature && !namesEntity && !unambiguousCrudPage && !solePage && !soleConfirmedSearchPage
+                        && !soleConfirmedSelectorPage
                         && !singleEntityWithoutConfirmedScreens) continue;
                 pages.set(index, new Page(page.name(), page.description(), mergeRefs(page.sourceRequirementIds(), List.of(entitySource)),
                         page.acceptanceCriterionIds()));
@@ -618,6 +639,12 @@ public class PlanValidator {
                 .matcher(canonical(description)).find();
     }
 
+    private boolean hasSingleConfirmedSearchScreen(RequirementDraft draft) {
+        if (draft.screens().size() != 1) return false;
+        String requirements = draft.screens().getFirst() + " " + String.join(" ", safe(draft.features()));
+        return Pattern.compile("(?i)\\b(search|searching|lookup|recommend)\\b").matcher(requirements).find();
+    }
+
     private boolean isCollectionPage(String description) {
         Set<String> collectionWords = Set.of("list", "overview", "inventory", "catalog", "directory",
                 "browse", "table", "grid", "management", "dashboard", "tracker", "register");
@@ -834,6 +861,10 @@ public class PlanValidator {
         RequirementDraft.Entity requested = draft.entities().stream()
                 .filter(entity -> same(entity.name(), planned.name())).findFirst().orElseThrow();
         List<PlannedField> fields = requiredList(planned.fields(), "fields for entity '" + planned.name() + "'");
+        if (safe(requested.fields()).isEmpty()) {
+            validateInferredFields(planned.name(), fields, expectedSources);
+            return;
+        }
         Map<String, PlannedField> fieldsByName = new HashMap<>();
         for (PlannedField field : fields) {
             require(field != null && nonblank(field.name()) && nonblank(field.type()),
@@ -856,6 +887,35 @@ public class PlanValidator {
             require(plannedField.name().equals(field.name()), "Plan changed the confirmed name of field '" + planned.name() + "." + field.name() + "'.");
             require(plannedField.type().equals(field.type()), "Plan changed the confirmed type of '" + planned.name() + "." + field.name() + "'.");
             require(plannedField.optional() == field.optional(), "Plan changed the optionality of '" + planned.name() + "." + field.name() + "'.");
+        }
+    }
+
+    private void validateInferredEntity(PlannedEntity entity, Set<String> expectedSources) {
+        validateRefs(entity.sourceRequirementIds(), expectedSources, "inferred entity '" + entity.name() + "'");
+        require(!entity.sourceRequirementIds().isEmpty(), "Inferred entity '" + entity.name()
+                + "' must cite a confirmed purpose, feature, or screen.");
+        List<PlannedField> fields = requiredList(entity.fields(), "fields for inferred entity '" + entity.name() + "'");
+        validateInferredFields(entity.name(), fields, expectedSources);
+    }
+
+    private void validateInferredFields(String entityName, List<PlannedField> fields, Set<String> expectedSources) {
+        require(!fields.isEmpty(), "Inferred entity '" + entityName + "' must have at least one supported field.");
+        Set<String> names = new HashSet<>();
+        for (PlannedField field : fields) {
+            require(field != null && nonblank(field.name()) && nonblank(field.type()),
+                    "Every inferred field in '" + entityName + "' needs a name and type.");
+            require(names.add(canonical(field.name())), "Inferred entity '" + entityName
+                    + "' contains duplicate field '" + field.name() + "'.");
+            try {
+                BackendNames.normalizeType(field.type());
+            } catch (IllegalArgumentException unsupportedType) {
+                throw new PlanningException("Inferred field '" + entityName + "." + field.name()
+                        + "' has unsupported type '" + field.type() + "'.", false, unsupportedType);
+            }
+            validateRefs(field.sourceRequirementIds(), expectedSources,
+                    "inferred field '" + entityName + "." + field.name() + "'");
+            require(!field.sourceRequirementIds().isEmpty(), "Inferred field '" + entityName + "."
+                    + field.name() + "' must cite a confirmed requirement.");
         }
     }
 
@@ -968,8 +1028,9 @@ public class PlanValidator {
     }
 
     private boolean hasAuthenticationRequirement(String value) {
+        String normalized = canonical(value).replaceAll("[.!?]+$", "").trim();
         return nonblank(value) && !Set.of("none", "no authentication", "not required", "n/a")
-                .contains(canonical(value)) && !NEGATED_AUTHENTICATION.matcher(value).find()
+                .contains(normalized) && !NEGATED_AUTHENTICATION.matcher(value).find()
                 && !NONE_AUTHENTICATION_REQUIRED.matcher(value).find();
     }
 

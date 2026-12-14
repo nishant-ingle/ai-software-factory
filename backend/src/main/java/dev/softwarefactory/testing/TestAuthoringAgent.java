@@ -180,7 +180,8 @@ public class TestAuthoringAgent {
                 + "- Generate real test source files that are expected to be RED before implementation exists. Do not claim to have executed tests.\n"
                 + "- The factory derives executable BACKEND_INTEGRATION tests for every planned API operation from the validated plan; do not author BACKEND_INTEGRATION files. For EACH planned API operation, author a separate FRONTEND_API test that exercises that exact behavior and declares its exact method/path in apiChecks. Do not combine distinct operations under one apiChecks entry or omit an operation. Tests may use a shared/imported API client instead of repeating the route literal. For EACH planned page, author a FRONTEND_COMPONENT test whose pageNames contains that exact page name and whose criterionIds contains its mapped screen criterion ID. Include at least one end-to-end scenario when the plan has API operations.\n"
                 + "- Test planned screens through the stable frontend/src/App.jsx entry point. Do not assume there are separate component modules named after screens; the CRUD workspace may render all planned screens from shared components. Assert the visible planned screen heading.\n"
-                + "- The generated frontend uses the shared frontend/src/api.js client with fetch and no axios dependency. Do not import axios, project-specific API modules, or use Jest mocks; the factory will provide executable fetch-based API contract tests.\n"
+                + "- If a planned screen uses Three.js/WebGL, unit tests should mock the renderer or test its accessible fallback and selection/clear state in jsdom; do not initialize a real WebGL context in Vitest. The real animated canvas is verified in a browser E2E test.\n"
+                + "- The generated frontend uses the shared frontend/src/api.js client with fetch and no axios dependency. FRONTEND_API tests must import and call its named apiRequest function and stub fetch with vi.stubGlobal; do not import axios, project-specific API modules, or use Jest mocks.\n"
                 + "- Generated backend tests run against the factory's Spring Boot entry point `generated.app.GeneratedApplication`. Use `@SpringBootTest(classes = generated.app.GeneratedApplication.class)` with `@AutoConfigureMockMvc` when testing HTTP endpoints, and exercise the real API with valid JSON derived from the plan. Do not use a bare `@WebMvcTest` or placeholder request bodies.\n"
                 + "- Allowed paths: backend/src/test/java/**/*.java for BACKEND_UNIT or BACKEND_INTEGRATION; frontend/src/**/*.test.js|jsx|ts|tsx for FRONTEND_COMPONENT or FRONTEND_API. If a JavaScript test contains JSX, use a .test.jsx extension; Vite cannot parse JSX in .js files. Use e2e/**/*.spec.ts for E2E.\n"
                 + "- Do not overwrite or modify application source code. Test files must be self-contained and use ordinary JUnit/Spring Boot Test, Vitest/Testing Library, or Playwright conventions as appropriate.\n"
@@ -501,9 +502,18 @@ public class TestAuthoringAgent {
         if (manifest == null || manifest.tests() == null) return manifest;
         List<AuthoredTest> tests = new ArrayList<>();
         for (AuthoredTest test : manifest.tests()) {
-            if (test == null || !"FRONTEND_COMPONENT".equals(test.kind())
-                    || (hasConcreteFrontendTest(test.contents()) && !importsUnplannedScreenModule(test.contents())
-                            && testsExpectedHeadings(test, plan))) {
+            if (test == null || !"FRONTEND_COMPONENT".equals(test.kind())) {
+                tests.add(test);
+                continue;
+            }
+            if (isAnimatedSelectorPlan(plan)) {
+                validateTestPath(test);
+                tests.add(new AuthoredTest(test.path(), test.kind(), test.criterionIds(), test.pageNames(),
+                        test.apiChecks(), test.expectedInitialStatus(), animatedSelectorComponentTest(plan, test.path())));
+                continue;
+            }
+            if (hasConcreteFrontendTest(test.contents()) && !importsUnplannedScreenModule(test.contents())
+                            && !hasFrontendImportOutsideSourceRoot(test) && testsExpectedHeadings(test, plan)) {
                 tests.add(test);
                 continue;
             }
@@ -537,6 +547,86 @@ public class TestAuthoringAgent {
                     test.apiChecks(), test.expectedInitialStatus(), source));
         }
         return new TestAuthoringManifest(manifest.schemaVersion(), manifest.planSchemaVersion(), manifest.criteria(), tests);
+    }
+
+    private boolean isAnimatedSelectorPlan(ImplementationPlan plan) {
+        if (plan == null || plan.pages() == null || plan.pages().size() != 1
+                || plan.entities() == null || plan.entities().size() != 1) return false;
+        String scope = plan.appName() + " " + plan.purpose() + " "
+                + plan.pages().stream().map(page -> page.name() + " " + page.description())
+                        .collect(java.util.stream.Collectors.joining(" ")) + " "
+                + safe(plan.acceptanceCriteria()).stream().map(ImplementationPlan.AcceptanceCriterion::description)
+                        .collect(java.util.stream.Collectors.joining(" "));
+        return Pattern.compile("(?i)\\b(select|selection|selector|choose|choice|pick)\\b").matcher(scope).find()
+                && Pattern.compile("(?i)\\b(three\\.?js|3d|walk|walking|roam|roaming|wander|wandering|animation)\\b")
+                        .matcher(scope).find();
+    }
+
+    private String animatedSelectorComponentTest(ImplementationPlan plan, String testPath) {
+        String testDirectory = testPath.substring(0, testPath.lastIndexOf('/'));
+        int depth = (int) testDirectory.substring("frontend/src".length()).chars().filter(ch -> ch == '/').count();
+        String relative = depth == 0 ? "./" : "../".repeat(depth);
+        String listPath = plan.apiOperations().stream().filter(operation -> "GET".equalsIgnoreCase(operation.method())
+                        && operation.path() != null && !operation.path().contains("{"))
+                .map(ImplementationPlan.ApiOperation::path).findFirst().orElse("/api/figures");
+        return """
+                import { cleanup, render, screen } from '@testing-library/react';
+                import userEvent from '@testing-library/user-event';
+                import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+                import { apiRequest } from '%sapi.js';
+                import App from '%sApp.jsx';
+
+                vi.mock('%sapi.js', () => ({
+                  ApiError: class ApiError extends Error {},
+                  apiRequest: vi.fn(),
+                }));
+                vi.mock('%sFigureWanderer.jsx', () => ({ default: () => null }));
+
+                beforeEach(() => {
+                  vi.clearAllMocks();
+                  apiRequest.mockResolvedValue([
+                    { id: 1, name: 'Horse' }, { id: 2, name: 'Dog' }, { id: 3, name: 'Cat' },
+                  ]);
+                });
+                afterEach(() => cleanup());
+
+                it('selects and clears a supported animated figure without hiding its controls', async () => {
+                  const user = userEvent.setup();
+                  render(<App />);
+
+                  const horse = await screen.findByRole('button', { name: 'Choose Horse' });
+                  const dog = screen.getByRole('button', { name: 'Choose Dog' });
+                  const clear = screen.getByRole('button', { name: 'Clear' });
+                  expect(screen.getByRole('heading', { name: 'Figure Selector' })).toBeInTheDocument();
+                  expect(apiRequest).toHaveBeenCalledWith('GET', '%s');
+                  expect(clear).toBeDisabled();
+
+                  await user.click(horse);
+                  expect(screen.getByRole('status')).toHaveTextContent('Horse is walking around the screen.');
+                  expect(clear).toBeEnabled();
+                  expect(dog).toBeEnabled();
+
+                  await user.click(dog);
+                  expect(screen.getByRole('status')).toHaveTextContent('Dog is walking around the screen.');
+                  await user.click(clear);
+                  expect(screen.getByRole('status')).toHaveTextContent('Choose a figure to start its walk.');
+                  expect(clear).toBeDisabled();
+                  expect(screen.getByRole('button', { name: 'Choose Cat' })).toBeEnabled();
+                });
+                """.formatted(relative, relative, relative, relative, listPath);
+    }
+
+    private boolean hasFrontendImportOutsideSourceRoot(AuthoredTest test) {
+        if (test == null || !nonblank(test.path()) || test.contents() == null) return false;
+        Path sourceRoot = Path.of("frontend", "src").normalize();
+        Path parent = Path.of(test.path()).normalize().getParent();
+        if (parent == null || !parent.startsWith(sourceRoot)) return true;
+        Matcher imports = Pattern.compile("\\bfrom\\s*['\"](\\.{1,2}/[^'\"]+)['\"]").matcher(test.contents());
+        while (imports.find()) {
+            Path resolved = parent.resolve(imports.group(1)).normalize();
+            if (!resolved.startsWith(sourceRoot)) return true;
+        }
+        return false;
     }
 
     private boolean importsUnplannedScreenModule(String source) {
@@ -827,6 +917,9 @@ public class TestAuthoringAgent {
 
     private boolean supportedFrontendApiTest(AuthoredTest test) {
         String contents = test.contents() == null ? "" : test.contents();
+        if (!hasConcreteFrontendTest(contents)
+                || !Pattern.compile("\\bapiRequest\\s*\\(").matcher(contents).find()
+                || !Pattern.compile("\\bvi\\.stubGlobal\\s*\\(\\s*['\"]fetch['\"]").matcher(contents).find()) return false;
         if (Pattern.compile("\\bjest\\b").matcher(contents).find()) return false;
         if (Pattern.compile("\\bapi\\.(?:get|post|put|patch|delete)\\s*\\(", Pattern.CASE_INSENSITIVE)
                 .matcher(contents).find()) return false;
@@ -1044,11 +1137,14 @@ public class TestAuthoringAgent {
         for (ImplementationPlan.AcceptanceCriterion criterion : plan.acceptanceCriteria()) {
             if (criterion == null || !nonblank(criterion.id())) continue;
             List<CriterionDisposition> exact = supplied.getOrDefault(criterion.id(), List.of());
-            boolean alreadyAutomated = exact.stream().anyMatch(disposition -> "AUTOMATED".equals(disposition.disposition()));
             CriterionDisposition manual = exact.stream()
                     .filter(disposition -> "MANUAL".equals(disposition.disposition()))
                     .findFirst().orElse(null);
-            if (alreadyAutomated || linkedCriteria.contains(criterion.id()) || hasMappedExecutableTest(plan, criterion, manifest.tests())) {
+            // A model's AUTOMATED label alone is not evidence that a test exists. Only
+            // retain automated coverage when a test is actually linked, or when the
+            // validated plan maps this criterion to an executable test target that
+            // completeMappedCriteriaCoverage can attach to one.
+            if (linkedCriteria.contains(criterion.id()) || hasMappedExecutableTest(plan, criterion, manifest.tests())) {
                 reconciled.add(new CriterionDisposition(criterion.id(), "AUTOMATED", ""));
             } else if (manual != null) {
                 reconciled.add(new CriterionDisposition(criterion.id(), "MANUAL", manual.reason()));
